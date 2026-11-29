@@ -148,6 +148,7 @@ class Planner:
         self._eta_segs = pvd.load_json(self.car_eta_path, [])        # measured charging segments (car.eta_segment)
         self._overdue = None              # a missed departure / extra charge being caught up (see _overdue_target)
         self._overdue_done = set()        # their keys once reached, so a small dip does not restart them
+        self._start_sent_at = None        # when the add-on last asked for a start (Kia start or the start button)
         self._refresh = None              # the short-restart test after a pause (see _refresh_step)
         self.refresh_tests_path = os.path.join(os.path.dirname(log_path) or ".", "car_refresh_tests.json")
         self._refresh_tests = pvd.load_json(self.refresh_tests_path, [])
@@ -413,6 +414,21 @@ class Planner:
             self._overdue = None
             return None
         return o
+
+    def _unrequested_start(self, opts: dict, raw, secs, now: datetime) -> bool:
+        """Plug and charge: the THOR started because the car asked (plugged in, or the car's own app),
+        not because the add-on did. Such a charge may be paused at once (no minimum charge time)."""
+        if not opts.get("charger_plug_and_charge") or raw != "charging" or secs is None or secs >= 900:
+            return False
+        changed = now - timedelta(seconds=secs)
+        sent = self._start_sent_at
+        return sent is None or not (changed - timedelta(minutes=5) <= sent <= changed + timedelta(minutes=1))
+
+    @staticmethod
+    def _charger_status(opts: dict, raw):
+        """With the THOR in plug and charge, "idle" (it ended the session) means the cable is still in and
+        a start from the car opens a new session: treated as a pause by the car ("suspended_ev")."""
+        return "suspended_ev" if raw == "idle" and opts.get("charger_plug_and_charge") else raw
 
     def _with_learned(self, opts: dict) -> dict:
         """The options with the measured charging efficiency in car_eta (when car_eta_learn is on and
@@ -1162,7 +1178,7 @@ class Planner:
                                                               "car_min_start_pct", "car_min_stop_pct")}
         preview_args = None
         if opts.get("car_enabled"):
-            status = self.ha.text(opts["charger_status_entity"])
+            status = self._charger_status(opts, self.ha.text(opts["charger_status_entity"]))
             soc_est = self.car_soc_now(opts, now)
             car_soc = soc_est["soc"]
             full = carmod.full_charge_decision(horizon, now, self.tz, opts, car_soc, self._last_full(),
@@ -1448,14 +1464,17 @@ class Planner:
             v = self.ha.number(opts[key]) if opts.get(key) else None
             return default if v is None else v
 
+        raw_status = st.get("state")
         live = {
-            "status": st.get("state"),
+            "status": self._charger_status(opts, raw_status),
+            "status_raw": raw_status,
             "car_soc": None,
             "pv_w": num("pv_power_entity"), "load_w": num("house_load_entity"),
             "charger_w": num("charger_power_entity"), "house_soc": num("battery_soc_entity"),
             "bat_charge_w": num("battery_charge_power_entity"),
             "amps": self.ha.number(opts["charger_current_entity"]),
             "secs_since_status": secs, "sell": self.sell_price_now(opts),
+            "unrequested_start": self._unrequested_start(opts, raw_status, secs, now),
             "phase_amps": self._phase_amps(opts),
             "now": now.astimezone(self.tz).isoformat(timespec="seconds"),
         }
@@ -1840,6 +1859,8 @@ class Planner:
                         done.append(res)
                         continue
                     res["status"] = "ok"
+                    if svc == "kia_uvo.start_charge" or (svc == "button.press" and c.get("entity_id") == opts.get("charger_start_button")):
+                        self._start_sent_at = now
                     log.info("car: %s %s", svc, c.get("value", ""))
                 except Exception as e:
                     res.update(status="error", error=str(e))

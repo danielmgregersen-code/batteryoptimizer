@@ -1703,3 +1703,47 @@ def test_short_restart_ends_early_when_the_charger_already_ended(tmp_path):
     p.car_cycle(NIGHT + timedelta(seconds=60))
     assert p._refresh is None and p._refresh_tests[-1]["outcome"].startswith("afsluttet før genstart")
     assert ha.kia == ["stop_charge"]
+
+
+def _pnc_ha(status="idle", soc=30.0):
+    ha = kia_failing_ha(soc=soc, message=None)
+    ha.texts[DEFAULTS["charger_status_entity"]] = status
+    return ha
+
+
+def test_plug_and_charge_restarts_an_ended_session_through_the_car(tmp_path):
+    ha = _pnc_ha()                                            # THOR ended the session, cable in, under the minimum
+    p = planner_for(ha, tmp_path, charger_plug_and_charge=True)
+    night = datetime(2026, 11, 15, 1, 30, tzinfo=UTC)          # 02:30, a cheap planned hour
+    snap = p.run_once(night)
+    assert snap["car"]["connected"]
+    d = p.car_cycle(night)
+    assert d["live"]["status"] == "suspended_ev" and d["live"]["status_raw"] == "idle"
+    assert d["action"] == "idle" and ha.kia == []               # 02:30: the plan charges later in the night
+    state, attrs = ha.published["sensor.energy_planner_car_advice"]
+    assert state != "replug"
+    later = datetime(2026, 11, 15, 4, 5, tzinfo=UTC)          # 05:05, a planned hour: started through the car
+    p.run_once(later)
+    d = p.car_cycle(later)
+    assert d["action"] == "charge" and ha.kia == ["start_charge"]
+
+
+def test_without_plug_and_charge_idle_is_still_not_connected(tmp_path):
+    ha = _pnc_ha()
+    p = planner_for(ha, tmp_path)
+    night = datetime(2026, 11, 15, 1, 30, tzinfo=UTC)
+    snap = p.run_once(night)
+    assert not snap["car"].get("connected")
+    d = p.car_cycle(night)
+    assert d["action"] == "none" and ha.kia == []
+
+
+def test_unrequested_start_is_known_from_the_start_the_add_on_sent(tmp_path):
+    p = planner_for(_pnc_ha(), tmp_path, charger_plug_and_charge=True)
+    now = datetime(2026, 11, 15, 1, 30, tzinfo=UTC)
+    opts = {**DEFAULTS, "charger_plug_and_charge": True}
+    assert p._unrequested_start(opts, "charging", 60, now)                      # nothing sent: the car / plug did it
+    p._start_sent_at = now - timedelta(seconds=90)                             # the add-on asked just before
+    assert not p._unrequested_start(opts, "charging", 60, now)
+    assert not p._unrequested_start({**DEFAULTS}, "charging", 60, now)        # only in plug and charge
+    assert not p._unrequested_start(opts, "charging", 1200, now)              # charging for a while already

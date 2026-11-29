@@ -534,7 +534,8 @@ def decide(live: dict, plan_row, opts, ahead=None) -> dict:
         out.update(action="pause" if charging else "idle", reason=reason)
         if charging:
             may_stop = (soc >= opts["car_max_soc_pct"] or live.get("house_soc", 0.0) < opts["car_house_min_soc"]
-                        or secs >= opts["car_min_charge_s"])
+                        or secs >= opts["car_min_charge_s"]
+                        or live.get("unrequested_start"))      # plug and charge started it, not the plan
             if may_stop:
                 out["calls"].append({"service": "kia_uvo.stop_charge"})
             else:

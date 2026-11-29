@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.39.0
+
+- **Plug and charge** (`charger_plug_and_charge`, off by default): the owner found that with the
+  THOR in plug and charge, a start from the car opens a new session after the THOR ended the old
+  one, without re-plugging. With the option on, "idle" counts as paused by the car (cable in): the
+  car stays in the plan, a planned charge restarts it through `kia_uvo.start_charge`, and the
+  "replug" advice is gone. A charge the add-on did not start (plugging in, the car's app) may be
+  paused at once when the plan does not want it.
+
 ## 0.38.4
 
 - **The short-restart test did not help** and is now off by default (`car_refresh_test`). Twice

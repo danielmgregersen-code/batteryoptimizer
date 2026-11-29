@@ -556,3 +556,11 @@ def test_minimum_hysteresis_starts_under_38_and_charges_to_42():
     assert not carmod.needs(42.0, True, o)["minimum"]
     assert not carmod.needs(19.0, False, o)["critical"] and carmod.needs(17.5, False, o)["critical"]
     assert carmod.needs(20.0, True, o)["critical"] and not carmod.needs(22.0, True, o)["critical"]
+
+
+def test_a_charge_the_plan_did_not_start_may_be_paused_at_once():
+    lv = live(status="charging", car_soc=50, secs_since_status=60)            # plug and charge started it
+    d = carmod.decide({**lv, "unrequested_start": True}, row(), OPTS)
+    assert d["action"] == "pause" and services(d) == ["kia_uvo.stop_charge"]
+    d = carmod.decide(lv, row(), OPTS)                                          # the add-on started it: minimum time
+    assert d["action"] == "charge" and services(d) == [] and "minimum charge time" in d["reason"]

@@ -78,6 +78,16 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   plan wants a one-hour pause while charging from the grid, the next planned charge is within the gap
   and waiting saves less than 0.20 kr/kWh, the car keeps charging at `car_min_amps` instead (a pause
   through Kia has been followed by the charger ending the session 3 minutes later). 0 = off.
+- **Plug and charge** (`charger_plug_and_charge`, off until tested): with the THOR's "Authorization
+  mode" set to plug and charge (on the THOR device in the growatt_thor integration), a start from the
+  car opens a new session even after the THOR ended the old one (3 min after a pause), without
+  re-plugging. With this option on, the charger's "idle" ("Afsluttet") counts as the cable still in
+  and paused by the car: the car stays in the plan, a planned charge restarts it with
+  `kia_uvo.start_charge`, and there is no "tag stikket ud" advice (the Bil tab shows "Afsluttet
+  (genstartes via bilen)"). Plug and charge also starts as soon as the car asks (plugging in, the
+  car's own app): a charge the add-on did not start in the 5 minutes before may be paused at once
+  when the plan does not want it, without waiting the minimum charge time. The add-on never changes
+  the THOR's authorization mode itself.
 - **Test: a short restart after a pause** (`car_refresh_test`, off since 0.38.4: tried twice, the THOR
   still ended the session 2:56 after the second, short pause; it ends it about 3:00 after the latest
   pause once the car has charged for a while in the session, however short the last charge). The
