@@ -1644,7 +1644,7 @@ def _refresh_ha():
 
 def test_short_restart_after_a_pause_that_followed_a_long_charge(tmp_path):
     ha = _refresh_ha()                                        # charging since 10:00, the plan wants a pause
-    p = planner_for(ha, tmp_path)
+    p = planner_for(ha, tmp_path, car_refresh_test=True)
     p.run_once(NIGHT)
     d = p.car_cycle(NIGHT)
     assert ha.kia == ["stop_charge"] and p._refresh["phase"] == "wait" and p.car_fast()
@@ -1669,25 +1669,26 @@ def test_short_restart_after_a_pause_that_followed_a_long_charge(tmp_path):
 
 def test_short_restart_records_a_session_the_charger_ended(tmp_path):
     ha = _refresh_ha()
-    p = planner_for(ha, tmp_path)
+    p = planner_for(ha, tmp_path, car_refresh_test=True)
     p.run_once(NIGHT)
     p.car_cycle(NIGHT)
     for s in (95, 105, 170):
         p.car_cycle(NIGHT + timedelta(seconds=s))
-    ha.texts[DEFAULTS["charger_status_entity"]] = "idle"      # the THOR ends it anyway
-    p.car_cycle(NIGHT + timedelta(seconds=170 + 180))
-    assert p._refresh_tests[-1]["outcome"] == "afsluttet 3:00 efter den korte opladning"
+    ha.texts[DEFAULTS["charger_status_entity"]] = "idle"      # the THOR ends it 2:56 after the pause ...
+    ha.last_changed = (NIGHT + timedelta(seconds=170 + 176)).isoformat()
+    p.car_cycle(NIGHT + timedelta(seconds=170 + 290))         # ... noticed almost 2 minutes later
+    assert p._refresh_tests[-1]["outcome"] == "afsluttet 2:56 efter den korte opladning"
 
 
 def test_no_short_restart_after_a_short_charge_or_when_switched_off(tmp_path):
     ha = _refresh_ha()
     ha.last_changed = (NIGHT - timedelta(minutes=25)).isoformat()  # charged 25 min, under the 60-min threshold
-    p = planner_for(ha, tmp_path, car_refresh_min_charge_s=3600)
+    p = planner_for(ha, tmp_path, car_refresh_test=True, car_refresh_min_charge_s=3600)
     p.run_once(NIGHT)
     p.car_cycle(NIGHT)
     assert ha.kia == ["stop_charge"] and p._refresh is None
     ha2 = _refresh_ha()
-    p2 = planner_for(ha2, tmp_path, car_refresh_test=False)
+    p2 = planner_for(ha2, tmp_path)                            # off by default since 0.38.4
     p2.run_once(NIGHT)
     p2.car_cycle(NIGHT)
     assert p2._refresh is None
@@ -1695,7 +1696,7 @@ def test_no_short_restart_after_a_short_charge_or_when_switched_off(tmp_path):
 
 def test_short_restart_ends_early_when_the_charger_already_ended(tmp_path):
     ha = _refresh_ha()
-    p = planner_for(ha, tmp_path)
+    p = planner_for(ha, tmp_path, car_refresh_test=True)
     p.run_once(NIGHT)
     p.car_cycle(NIGHT)
     ha.texts[DEFAULTS["charger_status_entity"]] = "idle"

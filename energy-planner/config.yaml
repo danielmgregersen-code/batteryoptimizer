@@ -1,6 +1,6 @@
 name: "Energy Planner"
 description: "Hour-by-hour planning and control of a Growatt hybrid inverter, home battery and EV charging."
-version: "0.38.3"
+version: "0.38.4"
 slug: "energy_planner"
 init: false
 arch:
@@ -78,7 +78,7 @@ options:
   car_max_amps: 16
   car_eta: 0.92
   car_eta_learn: true
-  car_refresh_test: true
+  car_refresh_test: false
   car_refresh_delay_s: 90
   car_refresh_charge_s: 60
   car_refresh_min_charge_s: 600

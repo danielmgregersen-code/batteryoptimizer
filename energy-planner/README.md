@@ -78,7 +78,10 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   plan wants a one-hour pause while charging from the grid, the next planned charge is within the gap
   and waiting saves less than 0.20 kr/kWh, the car keeps charging at `car_min_amps` instead (a pause
   through Kia has been followed by the charger ending the session 3 minutes later). 0 = off.
-- **Test: a short restart after a pause** (`car_refresh_test`, on for now): the THOR ends the session
+- **Test: a short restart after a pause** (`car_refresh_test`, off since 0.38.4: tried twice, the THOR
+  still ended the session 2:56 after the second, short pause; it ends it about 3:00 after the latest
+  pause once the car has charged for a while in the session, however short the last charge). The
+  THOR ends the session
   about 3:00 after the car is paused following a long charge (≥ 20 min), while a pause after a 2–5
   minute charge keeps it for hours. So after the add-on paused the car following a charge of at least
   `car_refresh_min_charge_s` (600 s), and the charger really left "charging", it restarts the car

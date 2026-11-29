@@ -1523,7 +1523,7 @@ class Planner:
             charged_s = live.get("secs_since_status", 0) if status == "charging" else 0
             d["executed"], d["warning"] = self._car_production_step(d, opts, live, snap, now)
             if self._refresh:                        # watching: the controller acts as usual meanwhile
-                self._refresh_watch(status, now)
+                self._refresh_watch(status, now, live.get("secs_since_status"))
             else:
                 self._maybe_start_refresh(d, opts, charged_s, now)
         else:
@@ -1663,12 +1663,14 @@ class Planner:
                 self._refresh_event(now, f"pause igen efter {int(since)} s")
         return executed
 
-    def _refresh_watch(self, status: str, now: datetime):
-        """After the short charge: does the session stay open for 10 minutes?"""
+    def _refresh_watch(self, status: str, now: datetime, secs_since_status=None):
+        """After the short charge: does the session stay open for 10 minutes? The time to the end is
+        taken from the charger's status change, not from when this slower loop noticed it."""
         r = self._refresh
         since = (now - r["stopped_at"]).total_seconds()
         if status in ("idle", "finishing", "available") or status not in carmod.CONNECTED:
-            after = int(since)
+            changed = now - timedelta(seconds=secs_since_status) if secs_since_status not in (None, 9999) else now
+            after = int(max(0.0, (changed - r["stopped_at"]).total_seconds()))
             self._refresh_done(now, f"afsluttet {after // 60}:{after % 60:02d} efter den korte opladning",
                                ended_after_s=after)
         elif status == "charging" and since > 30:

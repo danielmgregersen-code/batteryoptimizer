@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.38.4
+
+- **The short-restart test did not help** and is now off by default (`car_refresh_test`). Twice
+  (Sat 06:01, Sun 03:16) the car was restarted 1:30 after the pause and charged 62 s. The THOR still
+  ended the session 2:56 after the second pause. A short last charge does not keep the session
+  once the car has charged for a while in it.
+- The test now measures the time to the end from the charger's status change, not from when the
+  slower watching loop noticed it (it showed 4:07).
+
 ## 0.38.3
 
 - **100 % only at an absolute rock bottom:** the night's price must also be at most
