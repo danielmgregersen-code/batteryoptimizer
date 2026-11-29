@@ -88,6 +88,15 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   car's own app): a charge the add-on did not start in the 5 minutes before may be paused at once
   when the plan does not want it, without waiting the minimum charge time. The add-on never changes
   the THOR's authorization mode itself.
+- **One-off test: plug and charge after an ended session** (`car_pnc_test`, off): after the night's
+  last pause (a charge of 10 min or more, nothing more planned), the add-on watches whether the THOR
+  ends the session (up to 6 min). If it does, it sets the THOR's authorization mode to plug and charge
+  (the select among the charger's entities with a "plug" option, or `charger_auth_mode_entity`),
+  starts from the car (`kia_uvo.start_charge`), stops from the car after 2 minutes, and records the
+  statuses for 10 minutes. When the cable is unplugged it sets the mode back to what it was (HA
+  control). It runs once; switching `car_pnc_test` off puts the mode back and re-arms it. Results in
+  the Bil tab ("Test: Plug and Charge efter afsluttet session"), `GET api/car/pnc_test`,
+  `/data/car_pnc_tests.json` and the diagnosis trace.
 - **Test: a short restart after a pause** (`car_refresh_test`, off since 0.38.4: tried twice, the THOR
   still ended the session 2:56 after the second, short pause; it ends it about 3:00 after the latest
   pause once the car has charged for a while in the session, however short the last charge). The

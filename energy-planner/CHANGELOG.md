@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.40.0
+
+- **One-off test tonight: plug and charge after an ended session** (`car_pnc_test`). The night runs
+  as before under HA control. After the last pause the add-on waits to see whether the THOR ends the
+  session. If it does, it switches the THOR to plug and charge, starts from the car, stops from the
+  car after 2 min, records the statuses, and switches back to HA control when the cable is
+  unplugged. Results are in the Bil tab.
+
 ## 0.39.0
 
 - **Plug and charge** (`charger_plug_and_charge`, off by default): the owner found that with the

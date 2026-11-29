@@ -38,6 +38,7 @@ KIA_BLOCK = timedelta(hours=6)       # after a PIN / access error: no Kia calls 
 KIA_STOP_IGNORED = timedelta(minutes=10)   # a successful stop the car has not followed after this
 THOR_STOP_AFTER = timedelta(minutes=5)     # the pause must have been wanted this long before an emergency stop
 CAR_PLAN_WAIT = timedelta(minutes=10)
+PNC_CONTROL = ("switch", "starting", "charging")   # plug and charge test phases that steer the car
 OVERDUE_MAX = timedelta(hours=12)          # a missed departure / extra charge is caught up for at most this       # car connected, no plan row for it: wait this long before the fallback
 NON_RETRYABLE = ("pin", "unauthorized", "unauthorised", "locked", "token", "forbidden", "401", "403")
 MAX_LOG_LINES = 12000      # with a cycle every 5 min, 9000 lines are about 31 days
@@ -149,6 +150,14 @@ class Planner:
         self._overdue = None              # a missed departure / extra charge being caught up (see _overdue_target)
         self._overdue_done = set()        # their keys once reached, so a small dip does not restart them
         self._start_sent_at = None        # when the add-on last asked for a start (Kia start or the start button)
+        self.pnc_tests_path = os.path.join(os.path.dirname(log_path) or ".", "car_pnc_tests.json")
+        _pnc = pvd.load_json(self.pnc_tests_path, {"done": False, "tests": [], "active": None})
+        self._pnc_store = {"done": bool(_pnc.get("done")), "tests": _pnc.get("tests") or []}
+        self._pnc = _pnc.get("active")    # the one-off plug and charge test (see _pnc_step), kept over restarts
+        if self._pnc:
+            for k in ("since", "phase_at", "stopped_at"):
+                if self._pnc.get(k):
+                    self._pnc[k] = datetime.fromisoformat(self._pnc[k])
         self._refresh = None              # the short-restart test after a pause (see _refresh_step)
         self.refresh_tests_path = os.path.join(os.path.dirname(log_path) or ".", "car_refresh_tests.json")
         self._refresh_tests = pvd.load_json(self.refresh_tests_path, [])
@@ -1535,16 +1544,26 @@ class Planner:
                              + f" · {reason_da(d['reason'])}" + ("" if car_production else " (manuel styring: intet sendes)"),
                              {"soc": live.get("car_soc"), "surplus_w": d.get("surplus_w"), "status": status,
                               "plan_row": {k: (row or {}).get(k) for k in ("car_grid", "car_pv", "car_bat", "buy")}})
-        if car_production and self._refresh and self._refresh["phase"] != "watch":
+        raw = live.get("status_raw")
+        if not opts.get("car_pnc_test") and (self._pnc or self._pnc_store["done"]):
+            self._pnc_off(opts, now)                 # switched off: the THOR's mode back, re-armed for next time
+        if car_production and self._pnc and self._pnc["phase"] in PNC_CONTROL:
+            d["executed"] = self._pnc_step(d, opts, raw, now, live.get("secs_since_status"))
+            d["warning"] = None
+        elif car_production and self._refresh and self._refresh["phase"] != "watch":
             d["executed"] = self._refresh_step(d, opts, status, now)
             d["warning"] = None
         elif car_production:
             charged_s = live.get("secs_since_status", 0) if status == "charging" else 0
             d["executed"], d["warning"] = self._car_production_step(d, opts, live, snap, now)
-            if self._refresh:                        # watching: the controller acts as usual meanwhile
+            if self._pnc:                            # watching: the controller acts as usual meanwhile
+                self._pnc_watch(opts, raw, now, live.get("secs_since_status"))
+            elif self._refresh:
                 self._refresh_watch(status, now, live.get("secs_since_status"))
             else:
-                self._maybe_start_refresh(d, opts, charged_s, now)
+                self._maybe_start_pnc(d, opts, charged_s, snap, now)
+                if not self._pnc:
+                    self._maybe_start_refresh(d, opts, charged_s, now)
         else:
             self._refresh = None
         extra_warn = []
@@ -1606,8 +1625,172 @@ class Planner:
 
     # ---- test: a short charge right after a pause, so the THOR keeps the session (0.38.0) -----------
     def car_fast(self) -> bool:
-        """The car loop runs every few seconds while the short-restart test runs (not while watching)."""
+        """The car loop runs every few seconds while a test steps or watches closely."""
+        if self._pnc and self._pnc["phase"] not in ("armed", "wait_unplug"):
+            return True
         return self._refresh is not None and self._refresh["phase"] != "watch"
+
+    # ---- one-off test: plug and charge after the THOR ended the session (0.40.0) ---------------------
+    def _pnc_save(self):
+        act = None
+        if self._pnc:
+            act = {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in self._pnc.items()}
+        pvd.save_json(self.pnc_tests_path, {**self._pnc_store, "active": act})
+
+    def _pnc_log(self, now: datetime, text: str):
+        if self._pnc is not None:
+            self._pnc.setdefault("steps", []).append(f"{now.astimezone(self.tz):%H:%M:%S} {text}")
+        self.trace.event(now.astimezone(self.tz), "test", f"plug and charge: {text}")
+        log.info("car plug and charge test: %s", text)
+        self._pnc_save()
+
+    def _auth_select(self, opts: dict):
+        """The THOR's authorization mode select -> (entity, options, current) or None. charger_auth_mode_entity,
+        else a select among the charger's entities with a "plug" option."""
+        def look(st):
+            opts_ = (st.get("attributes") or {}).get("options") or []
+            if any("plug" in str(o).lower() for o in opts_):
+                return st["entity_id"], [str(o) for o in opts_], st.get("state")
+            return None
+        e = opts.get("charger_auth_mode_entity")
+        if e:
+            st = self.ha.state(e) if hasattr(self.ha, "state") else None
+            return look({**st, "entity_id": e}) if st else None
+        pfx = (cartrace.prefixes(opts) or [""])[0]
+        for st in (self.ha.all_states() if hasattr(self.ha, "all_states") else []) or []:
+            eid = st.get("entity_id", "")
+            if eid.startswith("select.") and pfx and eid.split(".", 1)[1].startswith(pfx):
+                hit = look(st)
+                if hit:
+                    return hit
+        return None
+
+    def _set_mode(self, opts: dict, entity: str, option: str, now: datetime) -> bool:
+        try:
+            if hasattr(self.ha, "set_allowed_entities"):
+                self.ha.set_allowed_entities(writer.allowed_entities(opts) + [entity])
+            self.ha.call_service("select", "select_option", {"entity_id": entity, "option": option})
+            self._pnc_log(now, f"{entity} = {option}")
+            return True
+        except Exception as e:
+            self._pnc_log(now, f"kunne ikke sætte {entity} = {option}: {e}")
+            return False
+
+    def _pnc_finish(self, now: datetime, outcome: str):
+        p = self._pnc or {}
+        self._pnc_store["tests"] = (self._pnc_store["tests"] + [{
+            "at": p.get("since", now).astimezone(self.tz).isoformat(timespec="seconds"), "outcome": outcome,
+            "steps": p.get("steps", []), "statuses": p.get("statuses", [])}])[-10:]
+        self._pnc_store["done"] = True
+        self._pnc_log(now, f"resultat: {outcome}")
+        self._pnc = None
+        self._pnc_save()
+
+    def _pnc_off(self, opts: dict, now: datetime):
+        """car_pnc_test switched off: put the THOR's mode back if the test changed it, and re-arm."""
+        p = self._pnc
+        if p and p.get("mode_entity") and p.get("mode_before") and p.get("mode_set"):
+            self._set_mode(opts, p["mode_entity"], p["mode_before"], now)
+        if p:
+            self._pnc_finish(now, "afbrudt: car_pnc_test slået fra")
+        self._pnc_store["done"] = False
+        self._pnc_save()
+
+    def _maybe_start_pnc(self, d: dict, opts: dict, charged_s: float, snap: dict, now: datetime):
+        """Armed: the add-on just paused the car after a charge of 10 min or more, and nothing more is planned
+        for the car (the night's charge is over)."""
+        if not opts.get("car_pnc_test") or self._pnc or self._pnc_store["done"] or charged_s < 600:
+            return
+        stop = next((x for x in d.get("executed") or [] if x["service"] == "kia_uvo.stop_charge"), None)
+        if not stop or (stop.get("status") not in ("ok", "unknown") and not stop.get("paused")):
+            return
+        if self._car_planned_ahead(snap, now) >= 0.5:
+            return                                   # a pause in the middle of the night: not the end
+        self._pnc = {"phase": "watch_end", "since": now, "phase_at": now, "stopped_at": now,
+                     "charged_s": int(charged_s), "steps": [], "statuses": []}
+        self._pnc_log(now, f"nattens opladning slut efter {int(charged_s // 60)} min: ser om THOR afslutter sessionen")
+
+    def _pnc_status(self, raw, now: datetime, secs):
+        """Keep each status change with its time (from the charger's own change)."""
+        p = self._pnc
+        last = p["statuses"][-1]["status"] if p["statuses"] else None
+        if raw != last:
+            changed = now - timedelta(seconds=secs) if secs not in (None, 9999) else now
+            p["statuses"].append({"status": raw, "at": changed.astimezone(self.tz).strftime("%H:%M:%S")})
+
+    def _pnc_watch(self, opts: dict, raw, now: datetime, secs):
+        """The phases in which the controller acts as usual: watch_end, observe, wait_unplug."""
+        p = self._pnc
+        self._pnc_status(raw, now, secs)
+        since = (now - p["phase_at"]).total_seconds()
+        if p["phase"] == "watch_end":
+            if raw in ("idle", "finishing"):
+                changed = now - timedelta(seconds=secs) if secs not in (None, 9999) else now
+                after = int(max(0.0, (changed - p["stopped_at"]).total_seconds()))
+                self._pnc_log(now, f"THOR afsluttede sessionen {after // 60}:{after % 60:02d} efter pausen ({raw})")
+                sel = self._auth_select(opts)
+                if not sel:
+                    self._pnc_finish(now, "fandt ikke THOR's tilstandsvælger (charger_auth_mode_entity)")
+                    return
+                entity, options, current = sel
+                pnc = next(o for o in options if "plug" in o.lower())
+                p.update(mode_entity=entity, mode_before=current if current in options else
+                         next((o for o in options if "home" in o.lower()), options[0]), mode_pnc=pnc,
+                         phase="switch", phase_at=now)
+                self._pnc_save()
+            elif raw == "available":
+                self._pnc_finish(now, "stikket blev taget ud, før THOR afsluttede")
+            elif since >= 360:
+                self._pnc_finish(now, "sessionen holdt (stadig åben 6 min efter pausen) – intet skiftet")
+        elif p["phase"] == "observe":
+            if since >= 600:
+                seen = " → ".join(f"{x['status']} {x['at']}" for x in p["statuses"])
+                p.update(phase="wait_unplug", phase_at=now, observed=seen)
+                self._pnc_log(now, f"efter stop fra bilen: {seen}")
+        elif p["phase"] == "wait_unplug":
+            if raw == "available" or since >= 18 * 3600:          # cable out (not a brief "unavailable")
+                if p.get("mode_set"):
+                    self._set_mode(opts, p["mode_entity"], p["mode_before"], now)
+                self._pnc_finish(now, p.get("result", "færdig") + (" · tilbage til HA-styring" if p.get("mode_set") else ""))
+
+    def _pnc_step(self, d: dict, opts: dict, raw, now: datetime, secs) -> list:
+        """The phases the test steers itself: switch, starting, charging (the controller's calls wait)."""
+        p = self._pnc
+        self._pnc_status(raw, now, secs)
+        since = (now - p["phase_at"]).total_seconds()
+        executed = []
+        d.update(action="test", calls=[], reason=f"test: plug and charge ({p['phase']})")
+        if raw == "available":
+            if p.get("mode_set"):
+                self._set_mode(opts, p["mode_entity"], p["mode_before"], now)
+            self._pnc_finish(now, "stikket blev taget ud under testen" + (" · tilbage til HA-styring" if p.get("mode_set") else ""))
+            return executed
+        if p["phase"] == "switch":
+            if not p.get("mode_set"):
+                p["mode_set"] = self._set_mode(opts, p["mode_entity"], p["mode_pnc"], now)
+                p["phase_at"] = now
+                if not p["mode_set"]:
+                    p.update(phase="wait_unplug", result="kunne ikke sætte Plug and Charge")
+                self._pnc_save()
+            elif since >= 30:
+                executed = self._execute_car_calls([{"service": "kia_uvo.start_charge", "force": True}], opts, raw, now)
+                p.update(phase="starting", phase_at=now)
+                self._pnc_log(now, "start fra bilen (kia_uvo.start_charge)")
+        elif p["phase"] == "starting":
+            if raw == "charging":
+                p.update(phase="charging", phase_at=now)
+                self._pnc_log(now, f"lader igen {int(since)} s efter start fra bilen – uden at stikket var ude")
+            elif since >= 120:
+                p.update(phase="wait_unplug", phase_at=now, result=f"startede ikke inden for 2 min (status {raw})")
+                self._pnc_log(now, p["result"])
+        elif p["phase"] == "charging":
+            if since >= 120:
+                executed = self._execute_car_calls([{"service": "kia_uvo.stop_charge", "force": True}], opts, raw, now)
+                p.update(phase="observe", phase_at=now, statuses=[{"status": raw, "at": now.astimezone(self.tz).strftime("%H:%M:%S")}],
+                         result="Plug and Charge genstartede efter afsluttet session")
+                self._pnc_log(now, "stop fra bilen efter 2 min")
+        self._pnc_save()
+        return executed
 
     def _refresh_event(self, now: datetime, text: str):
         self.trace.event(now.astimezone(self.tz), "test", text)

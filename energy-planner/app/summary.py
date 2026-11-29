@@ -165,6 +165,8 @@ _REASONS = [
     (r"^test: short charge after the pause \(restart in (\d+) s\)$",
      lambda m: f"Test: kort opladning efter pausen (genstarter om {m[1]} s)"),
     (r"^test: short charge after the pause \(starting\)$", lambda m: "Test: kort opladning efter pausen (starter)"),
+    (r"^test: plug and charge \((\w+)\)$", lambda m: "Test: Plug and Charge (" + {"switch": "skifter tilstand",
+     "starting": "starter fra bilen", "charging": "lader 2 min"}.get(m[1], m[1]) + ")"),
     (r"^test: short charge after the pause \(charging, pause in (\d+) s\)$",
      lambda m: f"Test: kort opladning efter pausen (lader, pause om {m[1]} s)"),
     (r"^plan: no car charging this hour$", lambda m: "Planen lader ikke bilen denne time"),

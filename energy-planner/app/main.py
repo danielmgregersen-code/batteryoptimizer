@@ -237,6 +237,15 @@ def get_car_refresh_tests():
     return {"active": planner._refresh is not None and planner._refresh.get("phase"), "tests": planner._refresh_tests}
 
 
+@app.get("/api/car/pnc_test")
+def get_car_pnc_test():
+    """The one-off plug and charge test: the running one and the results (0.40.0)."""
+    p = planner._pnc
+    return {"active": p.get("phase") if p else None, "steps": (p or {}).get("steps", []),
+            "armed": bool(load_options().get("car_pnc_test")) and not planner._pnc_store["done"],
+            "tests": planner._pnc_store["tests"]}
+
+
 @app.get("/api/car/traces")
 def get_car_traces():
     """Diagnosis traces: what changed on the charger and the car after charging stopped."""

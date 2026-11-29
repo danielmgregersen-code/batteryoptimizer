@@ -1297,6 +1297,22 @@
   }
 
   // Test: a short charge right after a pause, so the THOR keeps the session (0.38.0).
+  // One-off test: plug and charge after the THOR ended the session (0.40.0).
+  function pncCard() {
+    const P = state.pncTest;
+    if (!P || (!P.active && !P.armed && !(P.tests || []).length)) return null;
+    const label = { watch_end: 'ser om THOR afslutter', switch: 'skifter til Plug and Charge', starting: 'starter fra bilen',
+      charging: 'lader 2 min', observe: 'holder øje med status', wait_unplug: 'venter på at stikket tages ud' };
+    const items = (P.tests || []).slice().reverse().map((t) => h('details', {},
+      h('summary', {}, `${new Date(t.at).toLocaleDateString('da-DK', { weekday: 'short' })} ${new Date(t.at).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })} · ${t.outcome}`),
+      h('ul', { class: 'diag' }, (t.steps || []).map((x) => h('li', {}, x)))));
+    return h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h2', {}, 'Test: Plug and Charge efter afsluttet session'),
+        h('span', { class: 'hint' }, P.active ? `kører nu (${label[P.active] || P.active})` : P.armed ? 'klar: kører efter nattens opladning' : 'car_pnc_test')),
+      P.active && (P.steps || []).length ? h('ul', { class: 'diag' }, P.steps.map((x) => h('li', {}, x))) : null,
+      items.length ? items : h('div', { class: 'hint' }, 'Ingen resultater endnu.'));
+  }
+
   function refreshCard() {
     const R = state.refreshTests;
     if (!R || (!R.active && !(R.tests || []).length)) return null;
@@ -1485,7 +1501,7 @@
         : h('div', { class: 'empty' }, 'Ingen hændelser endnu.'));
 
     const carWarn = c && c.warning ? h('div', { class: 'banner error' }, icon.error(), h('div', {}, c.warning)) : null;
-    root.replaceChildren(h('div', { class: 'stack' }, carWarn, tiles, extraCard(carInfo, live.car_soc), h('div', { class: 'grid-2' }, chartCard, callsCard), refreshCard(), traceCard(), logCard));
+    root.replaceChildren(h('div', { class: 'stack' }, carWarn, tiles, extraCard(carInfo, live.car_soc), h('div', { class: 'grid-2' }, chartCard, callsCard), pncCard(), refreshCard(), traceCard(), logCard));
 
     if (showChart) {
       let crow, startSoc, maxSoc;
@@ -1903,6 +1919,7 @@
     try { state.car = await getJSON('api/car'); } catch (e) { /* keep the last */ }
     try { state.traces = await getJSON('api/car/traces'); } catch (e) { /* keep the last */ }
     try { state.refreshTests = await getJSON('api/car/refresh_tests'); } catch (e) { /* keep the last */ }
+    try { state.pncTest = await getJSON('api/car/pnc_test'); } catch (e) { /* keep the last */ }
     if (state.tab === 'bil') renderCar();
   }
   async function loadEval(dim) {

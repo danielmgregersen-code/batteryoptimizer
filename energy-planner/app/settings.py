@@ -126,7 +126,9 @@ DEFAULTS = {
     "car_production_switch_entity": "input_boolean.energy_planner_bil_produktion",
     "car_device_id": "",
     "car_charge_switch_entity": "switch.ioniq_9_ev_charging",
-    "charger_plug_and_charge": False,   # the THOR is in plug and charge: "idle" = cable in, restart via the car
+    "charger_plug_and_charge": False,
+    "car_pnc_test": False,              # one-off test: after the night's charge, plug and charge and a start from the car
+    "charger_auth_mode_entity": "",     # the THOR's authorization mode select (empty: found among the charger's entities)   # the THOR is in plug and charge: "idle" = cable in, restart via the car
     "car_soc_time_entity": "sensor.ioniq_9_last_updated_at",
     "car_pause_gap_hours": 2,
     "car_min_session_kwh": 2.0,
