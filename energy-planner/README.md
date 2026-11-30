@@ -78,6 +78,23 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   plan wants a one-hour pause while charging from the grid, the next planned charge is within the gap
   and waiting saves less than 0.20 kr/kWh, the car keeps charging at `car_min_amps` instead (a pause
   through Kia has been followed by the charger ending the session 3 minutes later). 0 = off.
+- **A new session through plug and charge after "idle"** (`charger_restart_with_pnc`, on;
+  `charger_auth_mode_entity` = `select.garage_growatt_thor_ev_charger_authorization_mode`): the THOR
+  ends the session about 3 minutes after a pause once the car has charged a while, after which it
+  cannot be started again. Switching its authorization mode restarts it (about 4 s "unavailable")
+  and opens a new session, without re-plugging (the owner's finding, 30 Nov). So "idle" counts as
+  "cable in, session ended": the car stays in the plan, and nothing changes until the plan wants to
+  charge. Then the add-on switches the mode to plug and charge and starts from the car
+  (`kia_uvo.start_charge` after 45 s in "preparing" if it has not started by itself). A pause in
+  between goes through the car as usual, and the next block starts from the car again (falling back
+  to home_assistant_rfid and a normal start if that does not charge within 3 minutes). When the last
+  charge is over (nothing more planned), it stops on the THOR (`charger_stop_button`, the documented
+  way out of plug and charge) and switches back to home_assistant_rfid, where the THOR comes back as
+  "preparing". So when all charging is done the THOR is always in HA control, and it does not start
+  by itself at the next plug-in; unplugging during plug and charge also switches back. At most 3
+  attempts in 6 hours; if no charge starts within 3 minutes it switches back and warns "tag stikket
+  ud og ind igen". Each step is in the diagnosis trace. The state is kept in
+  `/data/car_pnc_restart.json`, so it survives a restart of the add-on.
 - **Plug and charge** (`charger_plug_and_charge`, off until tested): with the THOR's "Authorization
   mode" set to plug and charge (on the THOR device in the growatt_thor integration), a start from the
   car opens a new session even after the THOR ended the old one (3 min after a pause), without

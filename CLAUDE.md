@@ -26,8 +26,11 @@ message.
 - Never change Node-RED from the add-on (its flow is switched off).
 - No rate limit on the inverter's register writes.
 - Battery first uses only the all-day slot `select.growatt_battery_first_time_2`.
-- The THOR stop button is only a night-time emergency fallback while charging from the grid. A
-  stopped THOR session cannot be restarted without re-plugging.
+- The THOR stop button is only a night-time emergency fallback while charging from the grid, with
+  one exception: ending a plug-and-charge restart (0.41.0), where it is followed by switching the
+  authorization mode back to `home_assistant_rfid`. The THOR ends a session ~3 min after a pause
+  once the car has charged a while. A new session needs a mode switch (`charger_restart_with_pnc`),
+  and when all charging is done the THOR must be back in `home_assistant_rfid`.
 - Pause the car with `switch.ioniq_9_ev_charging` (turn off); resume with `kia_uvo.start_charge`.
 - 100 % car charge only at rock-bottom prices, never forced.
 - Settle with the hourly price, never quarter-hour prices.

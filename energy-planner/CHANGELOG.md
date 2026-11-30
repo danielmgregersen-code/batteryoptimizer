@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.41.0
+
+- **A new session through plug and charge after the THOR ended one** (`charger_restart_with_pnc`,
+  on). Last night the car was paused at 03:57 at 33 % with more planned. The THOR ended the session
+  at 04:00, and nothing more was charged. Switching the THOR's authorization mode restarts it with a
+  new session (the owner's finding). Now "idle" counts as cable in, and when the plan wants to
+  charge, the add-on switches to plug and charge and starts from the car. When the last charge is
+  over, it stops on the THOR and switches back to home_assistant_rfid, so plugging in later does not
+  start by itself. A fallback to HA control and a normal start, a limit of 3 attempts in 6 h and a
+  warning are included. The 0.40.0 test stays off.
+
 ## 0.40.0
 
 - **One-off test tonight: plug and charge after an ended session** (`car_pnc_test`). The night runs

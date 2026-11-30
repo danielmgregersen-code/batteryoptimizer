@@ -1669,7 +1669,7 @@ def test_short_restart_after_a_pause_that_followed_a_long_charge(tmp_path):
 
 def test_short_restart_records_a_session_the_charger_ended(tmp_path):
     ha = _refresh_ha()
-    p = planner_for(ha, tmp_path, car_refresh_test=True)
+    p = planner_for(ha, tmp_path, charger_restart_with_pnc=False, car_refresh_test=True)
     p.run_once(NIGHT)
     p.car_cycle(NIGHT)
     for s in (95, 105, 170):
@@ -1696,7 +1696,7 @@ def test_no_short_restart_after_a_short_charge_or_when_switched_off(tmp_path):
 
 def test_short_restart_ends_early_when_the_charger_already_ended(tmp_path):
     ha = _refresh_ha()
-    p = planner_for(ha, tmp_path, car_refresh_test=True)
+    p = planner_for(ha, tmp_path, charger_restart_with_pnc=False, car_refresh_test=True)
     p.run_once(NIGHT)
     p.car_cycle(NIGHT)
     ha.texts[DEFAULTS["charger_status_entity"]] = "idle"
@@ -1713,7 +1713,7 @@ def _pnc_ha(status="idle", soc=30.0):
 
 def test_plug_and_charge_restarts_an_ended_session_through_the_car(tmp_path):
     ha = _pnc_ha()                                            # THOR ended the session, cable in, under the minimum
-    p = planner_for(ha, tmp_path, charger_plug_and_charge=True)
+    p = planner_for(ha, tmp_path, charger_restart_with_pnc=False, charger_plug_and_charge=True)
     night = datetime(2026, 11, 15, 1, 30, tzinfo=UTC)          # 02:30, a cheap planned hour
     snap = p.run_once(night)
     assert snap["car"]["connected"]
@@ -1730,7 +1730,7 @@ def test_plug_and_charge_restarts_an_ended_session_through_the_car(tmp_path):
 
 def test_without_plug_and_charge_idle_is_still_not_connected(tmp_path):
     ha = _pnc_ha()
-    p = planner_for(ha, tmp_path)
+    p = planner_for(ha, tmp_path, charger_restart_with_pnc=False)
     night = datetime(2026, 11, 15, 1, 30, tzinfo=UTC)
     snap = p.run_once(night)
     assert not snap["car"].get("connected")
@@ -1775,7 +1775,7 @@ def _pnc_test_ha(soc=89.5):
 
 def test_plug_and_charge_test_runs_once_after_the_nights_charge_and_puts_the_mode_back(tmp_path):
     ha, st = _pnc_test_ha()
-    p = planner_for(ha, tmp_path, car_pnc_test=True)
+    p = planner_for(ha, tmp_path, charger_restart_with_pnc=False, car_pnc_test=True, charger_auth_mode_entity="")
     p.run_once(NIGHT)
     at = lambda s: NIGHT + timedelta(seconds=s)             # noqa: E731
     p.car_cycle(at(0))                                         # the night's last pause
@@ -1839,3 +1839,136 @@ def test_plug_and_charge_test_waits_for_the_end_of_the_night(tmp_path):
     p.car_cycle(NIGHT)
     assert ha.kia == ["stop_charge"] and p._car_planned_ahead(p.latest, NIGHT) >= 0.5
     assert p._pnc is None                                       # a pause in the middle of the night: not the test
+
+
+# ---- a new session through plug and charge after "idle" (0.41.0) --------------------------------
+MODE = DEFAULTS["charger_auth_mode_entity"]
+
+
+def _thor_ha(soc=30.0, pnc_starts=True):
+    """A THOR as in the owner's log: a mode change restarts it to "preparing"; in plug and charge a start
+    from the car charges; the stop button ends the session ("finishing")."""
+    ha = kia_failing_ha(soc=soc, message=None)
+    st = DEFAULTS["charger_status_entity"]
+    ha.texts[st] = "idle"
+    ha.mode, ha.calls = "home_assistant_rfid", []
+    plain_state = ha.state
+
+    def state(e):
+        if e == MODE:
+            return {"state": ha.mode, "attributes": {"options": ["home_assistant_rfid", "rfid_only", "plug_and_charge"]}}
+        return plain_state(e)
+    ha.state = state
+
+    def call(domain, service, data=None, return_response=False):
+        ha.calls.append((domain, service, (data or {}).get("entity_id"), (data or {}).get("option")))
+        if domain == "select":
+            ha.mode = data["option"]
+            ha.texts[st] = "preparing"
+        elif domain == "button" and data["entity_id"] == DEFAULTS["charger_stop_button"]:
+            ha.texts[st] = "finishing"
+    ha.call_service = call
+
+    def ws(domain, service, data=None):
+        ha.kia.append(service)
+        if service == "stop_charge":
+            ha.texts[st] = "suspended_ev"
+        elif ha.mode == "plug_and_charge" and pnc_starts and ha.texts[st] in ("preparing", "suspended_ev", "idle"):
+            ha.texts[st] = "charging"
+    ha.call_service_ws = ws
+    return ha, st
+
+
+LATE = datetime(2026, 11, 15, 4, 5, tzinfo=UTC)               # 05:05 local, a planned hour for a car at 30 %
+
+
+def test_idle_and_a_planned_charge_restarts_through_plug_and_charge_and_ends_in_ha_control(tmp_path):
+    ha, st = _thor_ha()
+    p = planner_for(ha, tmp_path)
+    p.run_once(LATE)
+    d = p.car_cycle(LATE)                                       # THOR ended the session earlier: switch
+    assert ha.mode == "plug_and_charge" and p._pr["phase"] == "starting" and ha.kia == [] and p.car_fast()
+    assert "Plug and Charge" in d["reason_da"]
+    p.car_cycle(LATE + timedelta(seconds=50))                   # 45 s in "preparing": start from the car
+    assert ha.kia == ["start_charge"] and ha.texts[st] == "charging"
+    p.car_cycle(LATE + timedelta(seconds=60))
+    assert p._pr["phase"] == "active" and not p.car_fast()
+    ha.numbers[DEFAULTS["car_soc_entity"]] = 95.0               # done: nothing more planned
+    p.run_once(LATE + timedelta(minutes=40))
+    p.car_cycle(LATE + timedelta(minutes=40))
+    assert ("button", "press", DEFAULTS["charger_stop_button"], None) in ha.calls and p._pr["phase"] == "stopping"
+    p.car_cycle(LATE + timedelta(minutes=40, seconds=10))      # finishing: back to HA control
+    assert ha.mode == "home_assistant_rfid" and p._pr["phase"] == "to_ha"
+    p.car_cycle(LATE + timedelta(minutes=40, seconds=20))      # preparing: ready as after a fresh plug-in
+    assert p._pr is None and p._pr_warning is None
+
+
+def test_idle_without_a_planned_charge_changes_nothing(tmp_path):
+    ha, st = _thor_ha(soc=45.0)
+    p = planner_for(ha, tmp_path)
+    p.run_once(NIGHT)
+    d = p.car_cycle(NIGHT)
+    assert d["action"] != "charge" and ha.mode == "home_assistant_rfid" and p._pr is None
+    assert not [c for c in ha.calls if c[0] in ("select", "button")]
+
+
+def test_no_charge_after_the_switch_goes_back_and_warns(tmp_path):
+    ha, st = _thor_ha(pnc_starts=False)
+    p = planner_for(ha, tmp_path)
+    p.run_once(LATE)
+    p.car_cycle(LATE)
+    p.car_cycle(LATE + timedelta(seconds=50))
+    p.car_cycle(LATE + timedelta(seconds=190))
+    assert ha.mode == "home_assistant_rfid" and p._pr is None and "tag stikket ud" in p._pr_warning
+
+
+def test_unplugged_during_plug_and_charge_goes_back_to_ha_control_and_it_survives_a_restart(tmp_path):
+    ha, st = _thor_ha()
+    p = planner_for(ha, tmp_path)
+    p.run_once(LATE)
+    p.car_cycle(LATE)
+    p.car_cycle(LATE + timedelta(seconds=50))
+    p.car_cycle(LATE + timedelta(seconds=60))
+    assert p._pr["phase"] == "active"
+    p2 = planner_for(ha, tmp_path)                              # the add-on restarted
+    assert p2._pr["phase"] == "active" and p2._pr["mode_before"] == "home_assistant_rfid"
+    p2.run_once(LATE + timedelta(minutes=5))
+    ha.texts[st] = "available"
+    p2.car_cycle(LATE + timedelta(minutes=5))
+    assert ha.mode == "home_assistant_rfid" and p2._pr is None
+
+
+def test_restart_switched_off_leaves_idle_as_before(tmp_path):
+    ha, st = _thor_ha()
+    p = planner_for(ha, tmp_path, charger_restart_with_pnc=False)
+    p.run_once(LATE)
+    d = p.car_cycle(LATE)
+    assert d["action"] == "none" and ha.mode == "home_assistant_rfid"
+    assert not [c for c in ha.calls if c[0] in ("select", "button")]
+
+
+def test_in_plug_and_charge_a_later_block_starts_from_the_car_and_falls_back_to_ha(tmp_path):
+    ha, st = _thor_ha()
+    p = planner_for(ha, tmp_path)
+    p.run_once(LATE)
+    p.car_cycle(LATE)
+    p.car_cycle(LATE + timedelta(seconds=50))
+    p.car_cycle(LATE + timedelta(seconds=60))
+    assert p._pr["phase"] == "active"
+    ha.texts[st] = "idle"                                      # paused in between, the THOR ended it again
+    later = LATE + timedelta(minutes=15)                       # still in the planned hour
+    p.run_once(later)
+    p.car_cycle(later)                                         # still in plug and charge: start from the car
+    assert ha.kia[-1] == "start_charge" and ha.texts[st] == "charging" and ha.mode == "plug_and_charge"
+    p.car_cycle(later + timedelta(minutes=2))                  # seen charging
+    assert not p._pr.get("resume_at")
+    ha.texts[st] = "idle"                                      # ... and a start that does not take
+    ha.call_service_ws = lambda domain, service, data=None: ha.kia.append(service)
+    p._last_kia = None
+    p.run_once(later + timedelta(minutes=10))
+    p.car_cycle(later + timedelta(minutes=10))
+    assert p._pr.get("resume_at")
+    p.car_cycle(later + timedelta(minutes=14))                 # 3 min without charging: back to HA, normal start
+    assert ha.mode == "home_assistant_rfid" and p._pr["phase"] == "fallback"
+    p.car_cycle(later + timedelta(minutes=14, seconds=10))
+    assert p._pr is None

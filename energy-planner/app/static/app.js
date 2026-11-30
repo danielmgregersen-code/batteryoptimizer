@@ -1436,7 +1436,7 @@
         })(),
         meter(live.car_soc, [{ v: carMin(carInfo), title: 'Minimum' }, { v: (carInfo && carInfo.max_soc_pct) || 90, ghost: true, title: 'Maks' }], 'car')),
       tile('Lader', h('span', { style: { fontSize: '20px' } }, live.status_raw === 'idle' && status !== 'idle'
-          ? 'Afsluttet (genstartes via bilen)' : CHARGER_STATUS[status] || status || '–'),
+          ? 'Afsluttet (startes igen automatisk)' : CHARGER_STATUS[status] || status || '–'),
         live.charger_w != null ? `${fmt((live.charger_w || 0) / 1000, 1)} kW · ${live.amps != null ? fmt(live.amps, 0) + ' A sat' : ''}` : ''),
       tile('Styringen', h('span', { style: { fontSize: '20px' } }, action + (c && c.target_amps ? ` · ${c.target_amps} A` : '')), c ? (c.reason_da || translateReason(c.reason)) : 'venter på første cyklus'),
       carInfo && carInfo.connected
@@ -1495,7 +1495,7 @@
           h('td', {}, e.updated ? dayName(e.updated.slice(0, 10), { weekday: 'short' }) + ' ' + e.updated.slice(11, 16) : ''),
           h('td', {}, CAR_ACTIONS[e.action] || e.action), h('td', {}, e.target_amps ?? ''),
           h('td', { style: { textAlign: 'left', whiteSpace: 'normal', minWidth: '200px' } }, e.reason_da || translateReason(e.reason)),
-          h('td', {}, e.live?.status_raw === 'idle' && e.live?.status !== 'idle' ? 'Afsluttet (genstartes via bilen)' : CHARGER_STATUS[e.live?.status] || e.live?.status || ''), h('td', {}, e.live?.amps ?? ''),
+          h('td', {}, e.live?.status_raw === 'idle' && e.live?.status !== 'idle' ? 'Afsluttet (startes igen automatisk)' : CHARGER_STATUS[e.live?.status] || e.live?.status || ''), h('td', {}, e.live?.amps ?? ''),
           h('td', {}, e.live?.car_soc != null ? fmt(e.live.car_soc, 0) : ''),
           h('td', { style: { textAlign: 'left', whiteSpace: 'normal' } }, callCell(e)))))))
         : h('div', { class: 'empty' }, 'Ingen hændelser endnu.'));

@@ -150,6 +150,15 @@ class Planner:
         self._overdue = None              # a missed departure / extra charge being caught up (see _overdue_target)
         self._overdue_done = set()        # their keys once reached, so a small dip does not restart them
         self._start_sent_at = None        # when the add-on last asked for a start (Kia start or the start button)
+        self.pnc_restart_path = os.path.join(os.path.dirname(log_path) or ".", "car_pnc_restart.json")
+        _pr = pvd.load_json(self.pnc_restart_path, {})
+        self._pr = _pr.get("active")       # a new session through plug and charge after "idle" (see _pr_step)
+        self._pr_attempts = _pr.get("attempts") or []
+        self._pr_warning = _pr.get("warning")
+        if self._pr:
+            for k in ("phase_at", "resume_at"):
+                if self._pr.get(k):
+                    self._pr[k] = datetime.fromisoformat(self._pr[k])
         self.pnc_tests_path = os.path.join(os.path.dirname(log_path) or ".", "car_pnc_tests.json")
         _pnc = pvd.load_json(self.pnc_tests_path, {"done": False, "tests": [], "active": None})
         self._pnc_store = {"done": bool(_pnc.get("done")), "tests": _pnc.get("tests") or []}
@@ -437,7 +446,8 @@ class Planner:
     def _charger_status(opts: dict, raw):
         """With the THOR in plug and charge, "idle" (it ended the session) means the cable is still in and
         a start from the car opens a new session: treated as a pause by the car ("suspended_ev")."""
-        return "suspended_ev" if raw == "idle" and opts.get("charger_plug_and_charge") else raw
+        restartable = opts.get("charger_plug_and_charge") or opts.get("charger_restart_with_pnc")
+        return "suspended_ev" if raw == "idle" and restartable else raw
 
     def _with_learned(self, opts: dict) -> dict:
         """The options with the measured charging efficiency in car_eta (when car_eta_learn is on and
@@ -1547,7 +1557,14 @@ class Planner:
         raw = live.get("status_raw")
         if not opts.get("car_pnc_test") and (self._pnc or self._pnc_store["done"]):
             self._pnc_off(opts, now)                 # switched off: the THOR's mode back, re-armed for next time
-        if car_production and self._pnc and self._pnc["phase"] in PNC_CONTROL:
+        pr_on = bool(car_production and opts.get("charger_restart_with_pnc"))
+        if pr_on and (self._pr or raw == "idle"):
+            handled = self._pr_cycle(d, opts, raw, live, snap, now)
+        else:
+            handled = False
+        if handled:
+            pass                                     # plug and charge restart steered this cycle
+        elif car_production and self._pnc and self._pnc["phase"] in PNC_CONTROL:
             d["executed"] = self._pnc_step(d, opts, raw, now, live.get("secs_since_status"))
             d["warning"] = None
         elif car_production and self._refresh and self._refresh["phase"] != "watch":
@@ -1567,6 +1584,8 @@ class Planner:
         else:
             self._refresh = None
         extra_warn = []
+        if self._pr_warning:
+            extra_warn.append(self._pr_warning)
         if self._session_ended_at:
             extra_warn.append(f"Laderen afsluttede sessionen selv kl. {self._session_ended_at.astimezone(self.tz):%H:%M}, "
                               "mens planen havde mere til bilen (intet blev sendt herfra). Sidder kablet stadig i, så "
@@ -1626,9 +1645,154 @@ class Planner:
     # ---- test: a short charge right after a pause, so the THOR keeps the session (0.38.0) -----------
     def car_fast(self) -> bool:
         """The car loop runs every few seconds while a test steps or watches closely."""
+        if self._pr and self._pr["phase"] != "active":
+            return True
         if self._pnc and self._pnc["phase"] not in ("armed", "wait_unplug"):
             return True
         return self._refresh is not None and self._refresh["phase"] != "watch"
+
+    # ---- a new session through plug and charge after the THOR ended one (0.41.0) --------------------
+    def _pr_save(self):
+        act = None
+        if self._pr:
+            act = {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in self._pr.items()}
+        pvd.save_json(self.pnc_restart_path, {"active": act, "attempts": self._pr_attempts[-10:],
+                                              "warning": self._pr_warning})
+
+    def _pr_log(self, now: datetime, text: str):
+        self.trace.event(now.astimezone(self.tz), "plug and charge", text)
+        log.info("car plug and charge: %s", text)
+
+    def _pr_select(self, opts: dict, option: str, now: datetime) -> bool:
+        e = opts.get("charger_auth_mode_entity")
+        if not e or not option:
+            return False
+        try:
+            if hasattr(self.ha, "set_allowed_entities"):
+                self.ha.set_allowed_entities(writer.allowed_entities(opts) + [e])
+            self.ha.call_service("select", "select_option", {"entity_id": e, "option": option})
+            self._pr_log(now, f"{e} = {option}")
+            return True
+        except Exception as ex:
+            self._pr_log(now, f"kunne ikke sætte {e} = {option}: {ex}")
+            return False
+
+    def _pr_phase(self, phase, now: datetime, **kw):
+        if phase is None:
+            self._pr = None
+        else:
+            self._pr.update(phase=phase, phase_at=now, **kw)
+        self._pr_save()
+
+    def _pr_cycle(self, d: dict, opts: dict, raw, live: dict, snap: dict, now: datetime) -> bool:
+        """THOR ended the session ("idle", cable in) and the plan wants to charge: switch the THOR to plug and
+        charge (it restarts and opens a new session), start from the car, and when the last charge is over
+        stop it on the THOR and switch back to HA control (home_assistant_rfid), so plugging in later does
+        not start by itself. -> True when this cycle was steered here (the controller's calls skipped)."""
+        p = self._pr
+        def hold(reason):
+            d.update(calls=[], reason=f"plug and charge: {reason}")
+            return True
+        more = self._car_planned_ahead(snap, now) >= 0.5
+        if p is None:
+            if raw != "idle" or d["action"] != "charge":
+                return False
+            recent = [t for t in self._pr_attempts if now - datetime.fromisoformat(t) < timedelta(hours=6)]
+            if len(recent) >= 3:
+                self._pr_warning = "Plug and Charge-genstart opgivet efter 3 forsøg – tag stikket ud og ind igen."
+                self._pr_save()
+                return False
+            sel = self.ha.state(opts.get("charger_auth_mode_entity") or "") if hasattr(self.ha, "state") else None
+            before = (sel or {}).get("state")
+            options = ((sel or {}).get("attributes") or {}).get("options") or []
+            pnc = next((o for o in options if "plug" in str(o).lower()), "plug_and_charge")
+            if not before or "plug" in str(before).lower():
+                before = next((o for o in options if "home" in str(o).lower()), "home_assistant_rfid")
+            self._pr_attempts = (self._pr_attempts + [now.isoformat()])[-10:]
+            self._pr = {"phase": "starting", "phase_at": now, "mode_before": before, "mode_pnc": pnc, "kia_sent": False}
+            self._pr_log(now, "laderen har afsluttet sessionen, og planen vil lade: skifter til Plug and Charge")
+            if not self._pr_select(opts, pnc, now):
+                self._pr_warning = "Kunne ikke skifte laderen til Plug and Charge – tag stikket ud og ind igen."
+                self._pr_phase(None, now)
+                return False
+            self._pr_save()
+            d["executed"] = []
+            return hold("skifter til Plug and Charge")
+        since = (now - p["phase_at"]).total_seconds()
+        if raw == "available":                       # cable out: back to HA control before the next plug-in
+            if p.get("mode_pnc_set", True):
+                self._pr_select(opts, p["mode_before"], now)
+            self._pr_log(now, "stikket taget ud: tilbage til HA-styring")
+            self._pr_phase(None, now)
+            return False
+        executed = []
+        if p["phase"] == "starting":
+            if raw == "charging":
+                self._pr_warning = None
+                self._pr_log(now, f"lader igen ({int(since)} s efter skiftet)")
+                self._pr_phase("active", now)
+                return False
+            if raw in ("preparing", "suspended_ev", "suspended_evse") and not p["kia_sent"] and since >= 45:
+                executed = self._execute_car_calls([{"service": "kia_uvo.start_charge", "force": True}], opts, raw, now)
+                p["kia_sent"] = True
+                self._pr_log(now, "start fra bilen (kia_uvo.start_charge)")
+                self._pr_save()
+            elif since >= 180:
+                self._pr_select(opts, p["mode_before"], now)
+                self._pr_warning = "Kunne ikke starte igen med Plug and Charge – tag stikket ud og ind igen."
+                self._pr_log(now, "lader ikke 3 min efter skiftet: tilbage til HA-styring")
+                self._pr_phase(None, now)
+            d["executed"] = executed
+            return hold("starter en ny session")
+        if p["phase"] == "active":
+            last = not more and d["action"] != "charge"
+            if last and raw == "charging" and any(c["service"] == "kia_uvo.stop_charge" for c in d["calls"]):
+                d["executed"] = self._execute_car_calls([{"service": "button.press", "entity_id": opts["charger_stop_button"]}],
+                                                        opts, raw, now)
+                self._pr_log(now, "sidste opladning slut: stop på laderen")
+                self._pr_phase("stopping", now)
+                return hold("stopper på laderen og skifter tilbage")
+            if last and raw in ("suspended_ev", "suspended_evse"):
+                d["executed"] = self._execute_car_calls([{"service": "button.press", "entity_id": opts["charger_stop_button"]}],
+                                                        opts, raw, now)
+                self._pr_log(now, "bilen er færdig og intet mere planlagt: stop på laderen")
+                self._pr_phase("stopping", now)
+                return hold("stopper på laderen og skifter tilbage")
+            if last and raw in ("idle", "finishing"):
+                self._pr_select(opts, p["mode_before"], now)
+                self._pr_phase("to_ha", now)
+                return hold("skifter tilbage til HA-styring")
+            # in between: the controller as usual (pause through the car, resume with kia_uvo.start_charge)
+            d["executed"], d["warning"] = self._car_production_step(d, opts, live, snap, now)
+            if any(x["service"] == "kia_uvo.start_charge" for x in d["executed"]) and not p.get("resume_at"):
+                p["resume_at"] = now
+                self._pr_log(now, "ny opladning i Plug and Charge: start fra bilen")
+                self._pr_save()
+            if raw == "charging" and p.get("resume_at"):
+                p["resume_at"] = None
+                self._pr_save()
+            elif p.get("resume_at") and (now - p["resume_at"]).total_seconds() >= 180 and raw != "charging":
+                self._pr_log(now, "starter ikke i Plug and Charge: tilbage til HA-styring og normal start")
+                self._pr_select(opts, p["mode_before"], now)
+                self._pr_phase("fallback", now, resume_at=None)
+            return True
+        if p["phase"] == "stopping":
+            if raw in ("finishing", "idle") or since >= 60:
+                self._pr_select(opts, p["mode_before"], now)
+                self._pr_phase("to_ha", now)
+            return hold("venter på at laderen afslutter")
+        if p["phase"] in ("to_ha", "fallback"):
+            if raw == "preparing":
+                self._pr_log(now, "laderen er i HA-styring og klar (preparing)")
+                self._pr_warning = None
+                self._pr_phase(None, now)
+                return False                       # the controller takes over (start button when planned)
+            if since >= 90:
+                self._pr_log(now, f"ikke preparing 90 s efter skiftet tilbage (status {raw})")
+                self._pr_phase(None, now)
+                return False
+            return hold("skifter tilbage til HA-styring")
+        return False
 
     # ---- one-off test: plug and charge after the THOR ended the session (0.40.0) ---------------------
     def _pnc_save(self):
@@ -1699,7 +1863,7 @@ class Planner:
     def _maybe_start_pnc(self, d: dict, opts: dict, charged_s: float, snap: dict, now: datetime):
         """Armed: the add-on just paused the car after a charge of 10 min or more, and nothing more is planned
         for the car (the night's charge is over)."""
-        if not opts.get("car_pnc_test") or self._pnc or self._pnc_store["done"] or charged_s < 600:
+        if not opts.get("car_pnc_test") or self._pnc or self._pr or self._pnc_store["done"] or charged_s < 600:
             return
         stop = next((x for x in d.get("executed") or [] if x["service"] == "kia_uvo.stop_charge"), None)
         if not stop or (stop.get("status") not in ("ok", "unknown") and not stop.get("paused")):
