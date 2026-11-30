@@ -237,6 +237,34 @@ def get_car_refresh_tests():
     return {"active": planner._refresh is not None and planner._refresh.get("phase"), "tests": planner._refresh_tests}
 
 
+@app.get("/api/options/changed")
+def get_options_changed():
+    """The saved options that differ from the defaults, and the car's behaviour options a reset would change."""
+    from settings import car_reset_payload, changed_options, stored_options
+    stored = stored_options()
+    return {"changed": changed_options(stored), "car_reset": car_reset_payload(stored)[1]}
+
+
+@app.post("/api/options/reset_car")
+def reset_car_options():
+    """Set the car's differing behaviour options back to their defaults through Supervisor, then restart."""
+    import requests
+    from settings import car_reset_payload, stored_options
+    payload, keys = car_reset_payload(stored_options())
+    if not keys:
+        return {"reset": [], "restarting": False}
+    headers = {"Authorization": f"Bearer {os.getenv('SUPERVISOR_TOKEN', '')}"}
+    try:
+        r = requests.post("http://supervisor/addons/self/options", json={"options": payload}, headers=headers, timeout=20)
+        if r.status_code >= 400:
+            raise HTTPException(status_code=502, detail=f"Supervisor afviste indstillingerne ({r.status_code}): {r.text[:300]}")
+        log.warning("options: the car's settings set back to their defaults: %s", ", ".join(keys))
+        requests.post("http://supervisor/addons/self/restart", headers=headers, timeout=20)
+    except requests.RequestException as e:
+        raise HTTPException(status_code=502, detail=f"Supervisor kunne ikke nås: {e}")
+    return {"reset": keys, "restarting": True}
+
+
 @app.get("/api/car/pnc_test")
 def get_car_pnc_test():
     """The one-off plug and charge test: the running one and the results (0.40.0)."""

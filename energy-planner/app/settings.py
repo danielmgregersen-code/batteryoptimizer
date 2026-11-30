@@ -222,3 +222,49 @@ def counter_ids(opts: dict) -> dict:
     return {"import": opts["grid_import_counter"], "export": opts["grid_export_counter"],
             "battery_in": opts["battery_input_counter"], "battery_out": opts["battery_output_counter"],
             "solar": opts["solar_counter"]}
+
+
+# ---- options that differ from the defaults, and a reset of the car's behaviour (0.42.0) ----------
+CAR_FACTS = {"car_enabled", "car_device_id", "car_battery_kwh", "car_phases", "car_min_amps", "car_max_amps",
+             "car_detect_kw", "car_trace_prefixes"}
+CAR_RESET_KEYS = tuple(k for k in DEFAULTS
+                       if (k.startswith("car_") and not k.endswith("_entity") and k not in CAR_FACTS)
+                       or k in ("charger_restart_with_pnc", "charger_plug_and_charge"))
+
+
+def stored_options(path: str = OPTIONS_FILE) -> dict:
+    """The options as saved in Home Assistant (no defaults filled in)."""
+    if not os.path.exists(path):
+        return {}
+    with open(path) as f:
+        return json.load(f)
+
+
+def _same(a, b) -> bool:
+    try:
+        if isinstance(a, bool) or isinstance(b, bool):
+            return bool(a) == bool(b)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return abs(float(a) - float(b)) < 1e-9
+    except (TypeError, ValueError):
+        pass
+    return (a or "") == (b or "") if isinstance(a, str) or isinstance(b, str) else a == b
+
+
+def changed_options(stored: dict) -> list:
+    """[{key, value, default, car}] for the saved options that differ from the add-on's defaults."""
+    out = []
+    for k, v in sorted((stored or {}).items()):
+        if k in DEFAULTS and not _same(v, DEFAULTS[k]):
+            out.append({"key": k, "value": v, "default": DEFAULTS[k], "car": k in CAR_RESET_KEYS})
+    return sorted(out, key=lambda x: (not x["car"], x["key"]))
+
+
+def car_reset_payload(stored: dict) -> tuple:
+    """-> (all saved options with the car's differing behaviour options set to their defaults, the keys
+    reset). Supervisor replaces the whole object, so everything else is sent unchanged."""
+    payload = dict(stored or {})
+    keys = [c["key"] for c in changed_options(stored) if c["car"]]
+    for k in keys:
+        payload[k] = DEFAULTS[k]
+    return payload, keys

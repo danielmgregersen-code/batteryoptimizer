@@ -1,11 +1,13 @@
 name: "Energy Planner"
 description: "Hour-by-hour planning and control of a Growatt hybrid inverter, home battery and EV charging."
-version: "0.41.0"
+version: "0.42.0"
 slug: "energy_planner"
 init: false
 arch:
   - aarch64
   - amd64
+
+hassio_api: true
 
 ingress: true
 ingress_port: 8010

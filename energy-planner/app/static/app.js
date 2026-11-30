@@ -1297,6 +1297,30 @@
   }
 
   // Test: a short charge right after a pause, so the THOR keeps the session (0.38.0).
+  // The saved options that differ from the defaults; the car's behaviour options can be reset (0.42.0).
+  function optionsCard() {
+    const O = state.optChanged;
+    if (!O) return null;
+    const val = (v) => (v === true ? 'til' : v === false ? 'fra' : v === '' || v == null ? '–' : String(v));
+    const n = (O.car_reset || []).length;
+    const btn = h('button', { type: 'button', class: 'btn', disabled: n ? null : true, onclick: async () => {
+      const list = (O.changed || []).filter((c) => c.car).map((c) => `${c.key}: ${val(c.value)} → ${val(c.default)}`).join('\n');
+      if (!window.confirm(`Sæt disse bil-indstillinger tilbage til standard og genstart add-on'en?\n\n${list}`)) return;
+      try {
+        const r = await getJSON('api/options/reset_car', { method: 'POST' });
+        toast(r.restarting ? `${r.reset.length} indstillinger nulstillet – add-on'en genstarter …` : 'Intet at nulstille');
+      } catch (e) { toast('Nulstilling: ' + e.message); }
+    } }, `Nulstil bil-indstillinger (${n})`);
+    const rows = (O.changed || []).map((c) => h('tr', { style: c.car ? { fontWeight: '600' } : null },
+      h('td', { style: { textAlign: 'left' } }, c.key + (c.car ? ' ·  bil' : '')), h('td', {}, val(c.value)), h('td', {}, val(c.default))));
+    return h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h2', {}, 'Indstillinger, der afviger fra standard'), btn),
+      h('div', { class: 'hint', style: { marginBottom: '8px' } }, 'Bilens adfærds-indstillinger (fed) kan sættes tilbage til standard med knappen; entiteter, enheds-id og bilens fakta røres ikke. Øvrige afvigelser vises kun.'),
+      rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['Indstilling', 'Din værdi', 'Standard'].map((x) => h('th', {}, x)))), h('tbody', {}, rows)))
+        : h('div', { class: 'hint' }, 'Alle indstillinger står på standard.'));
+  }
+
   // One-off test: plug and charge after the THOR ended the session (0.40.0).
   function pncCard() {
     const P = state.pncTest;
@@ -1501,7 +1525,7 @@
         : h('div', { class: 'empty' }, 'Ingen hændelser endnu.'));
 
     const carWarn = c && c.warning ? h('div', { class: 'banner error' }, icon.error(), h('div', {}, c.warning)) : null;
-    root.replaceChildren(h('div', { class: 'stack' }, carWarn, tiles, extraCard(carInfo, live.car_soc), h('div', { class: 'grid-2' }, chartCard, callsCard), pncCard(), refreshCard(), traceCard(), logCard));
+    root.replaceChildren(h('div', { class: 'stack' }, carWarn, tiles, extraCard(carInfo, live.car_soc), h('div', { class: 'grid-2' }, chartCard, callsCard), pncCard(), refreshCard(), traceCard(), logCard, optionsCard()));
 
     if (showChart) {
       let crow, startSoc, maxSoc;
@@ -1920,6 +1944,7 @@
     try { state.traces = await getJSON('api/car/traces'); } catch (e) { /* keep the last */ }
     try { state.refreshTests = await getJSON('api/car/refresh_tests'); } catch (e) { /* keep the last */ }
     try { state.pncTest = await getJSON('api/car/pnc_test'); } catch (e) { /* keep the last */ }
+    try { state.optChanged = await getJSON('api/options/changed'); } catch (e) { /* keep the last */ }
     if (state.tab === 'bil') renderCar();
   }
   async function loadEval(dim) {

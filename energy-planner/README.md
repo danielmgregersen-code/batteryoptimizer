@@ -78,6 +78,12 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   plan wants a one-hour pause while charging from the grid, the next planned charge is within the gap
   and waiting saves less than 0.20 kr/kWh, the car keeps charging at `car_min_amps` instead (a pause
   through Kia has been followed by the charger ending the session 3 minutes later). 0 = off.
+- **Settings that differ from the defaults** (Bil tab): a card lists every saved option whose value
+  differs from the add-on's default, the car's behaviour options first (`settings.CAR_RESET_KEYS`:
+  the `car_` options and the plug-and-charge switches, not entities, `car_device_id` or the car's
+  facts such as `car_battery_kwh`). "Nulstil bil-indstillinger" sets those back to their defaults
+  through Supervisor (`hassio_api`; `POST /addons/self/options` with the whole object, the rest
+  unchanged) and restarts the add-on. `GET api/options/changed`, `POST api/options/reset_car`.
 - **A new session through plug and charge after "idle"** (`charger_restart_with_pnc`, on;
   `charger_auth_mode_entity` = `select.garage_growatt_thor_ev_charger_authorization_mode`): the THOR
   ends the session about 3 minutes after a pause once the car has charged a while, after which it

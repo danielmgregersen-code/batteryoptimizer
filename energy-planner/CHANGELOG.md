@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.42.0
+
+- **Settings that differ from the defaults, and a reset of the car's settings** (Bil tab). The card
+  shows every saved option that differs from the default, with the car's behaviour options on top.
+  "Nulstil bil-indstillinger" sets those back to the defaults through Supervisor and restarts the
+  add-on. Entities, `car_device_id` and the car's facts are kept. The add-on now asks for
+  `hassio_api`, so it may write its own options.
+
 ## 0.41.0
 
 - **A new session through plug and charge after the THOR ended one** (`charger_restart_with_pnc`,
