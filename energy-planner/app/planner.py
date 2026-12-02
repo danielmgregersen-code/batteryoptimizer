@@ -2527,23 +2527,38 @@ class Planner:
         today = local.date().isoformat()
         rows = [r for r in snap["plan"] if r["t"][:10] == today]
         rest = 0.0
-        for i, r in enumerate(rows):
+
+        def row_value(r):
             car = (r.get("car_pv") or 0) + (r.get("car_grid") or 0) + (r.get("car_bat") or 0)
             without = (r["load"] + car) * r["buy"]
             net = (r["grid_load"] + r["grid_bat"] + (r.get("car_grid") or 0)) * r["buy"] - r["pv_exp"] * r["sell"]
-            v = without - net
+            return without - net
+        for i, r in enumerate(rows):
+            v = row_value(r)
             if i == 0 and r["t"][:13] == snap["plan"][0]["t"][:13] and 0 < (r.get("dt") or 1) < 1:
                 v /= r["dt"]     # the counters stop at the last whole hour: the current hour counts in full
             rest += v
         value = round(tot["value_dkk"], 2)
         expected = round(value + rest, 2)
+        # Tomorrow, once its real prices are out: the whole day is in the plan, none of it estimated.
+        tom_day = local.date() + timedelta(days=1)
+        t0 = datetime(tom_day.year, tom_day.month, tom_day.day, tzinfo=self.tz)
+        t1 = t0 + timedelta(days=1)
+        hours_in_day = int(round((t1.astimezone(UTC) - t0.astimezone(UTC)).total_seconds() / 3600))
+        tom_rows = [r for r in snap["plan"] if r["t"][:10] == tom_day.isoformat()]
+        tom_known = len(tom_rows) >= hours_in_day and not any(r.get("forecast_price") for r in tom_rows)
+        tom_value = round(sum(row_value(r) for r in tom_rows), 2) if tom_known else None
+        tom_solar = round(sum((r.get("pv") or 0.0) for r in tom_rows), 1) if tom_known else None
+        snap["value_outlook"] = {"today": {"so_far_dkk": value, "expected_dkk": expected},
+                                 "tomorrow": {"known": tom_known, "value_dkk": tom_value, "solar_kwh": tom_solar}}
         solar = round(tot["solar_kwh"], 1)
         st = self._solar_text(solar, self._solar_forecast_today(now))
 
         def signed(v):
             return ("+" if v >= 0.5 else "−" if v <= -0.5 else "") + f"{num_da(abs(v), 0)} kr"
         parts = [f"sol {signed(tot['solar_value_dkk'])}", f"batteri {signed(tot['battery_value_dkk'])}",
-                 f"forventet {signed(expected)} i alt"] + ([st] if st else [])
+                 f"forventet {signed(expected)} i alt"] + ([st] if st else []) \
+            + ([f"i morgen forventet {signed(tom_value)}"] if tom_known else [])
         self.ha.set_state("sensor.energy_planner_savings_today", value, {
             "friendly_name": "Energy Planner anlæggets værdi i dag", "icon": "mdi:piggy-bank",
             "unit_of_measurement": "DKK",
@@ -2551,6 +2566,7 @@ class Planner:
             "solar_value_dkk": round(tot["solar_value_dkk"], 2), "battery_value_dkk": round(tot["battery_value_dkk"], 2),
             "system_value_dkk": value,
             "solar_kwh": solar, "solar_forecast_kwh": self._solar_forecast_today(now),
+            "tomorrow_known": tom_known, "tomorrow_dkk": tom_value, "tomorrow_solar_kwh": tom_solar,
             "title": f"Anlægget: {signed(value)} i dag",
             "text": " · ".join(parts),
             "updated": local.isoformat(timespec="seconds")})

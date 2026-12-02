@@ -1843,14 +1843,24 @@
     const monthSel = h('select', { 'aria-label': 'Måned', onchange: (e) => { state.goalMonth = e.target.value; renderEconomy(); } },
       monthsAvail.map((m) => h('option', { value: m, selected: m === selMonth ? true : null }, `${MONTH_DA[+m.slice(5) - 1]} ${m.slice(0, 4)}`)));
     const rowsM = days.filter((d) => d.day.startsWith(selMonth)).slice().reverse();
+    // expected today and tomorrow (once tomorrow's real prices are out), from the plan
+    const VO = (state.plan && state.plan.value_outlook) || {};
+    const todayIso = isoOf(new Date());
+    const tomorrowIso = isoOf(new Date(Date.now() + 86400000));
+    const todayRow = rowsM.find((d) => d.day === todayIso);
+    if (VO.tomorrow && VO.tomorrow.known && tomorrowIso.startsWith(selMonth)) {
+      rowsM.unshift({ day: tomorrowIso, goal: todayRow ? todayRow.goal : (rowsM[0] || {}).goal, value: VO.tomorrow.value_dkk,
+        source: 'expected', expected: true });
+    }
     const chip = (d) => h('span', { style: { display: 'inline-block', minWidth: '72px', padding: '2px 8px', borderRadius: '6px', fontWeight: '600', color: '#0b0b0b', background: goalColor(d.value, d.goal) } }, fmt(d.value, 2) + ' kr');
     const table = h('table', {},
       h('thead', {}, h('tr', {}, ['Dato', 'Mål', 'Faktisk', 'Faktisk %', 'Kilde'].map((x) => h('th', {}, x)))),
       h('tbody', {}, rowsM.map((d) => h('tr', {},
-        h('td', {}, dayName(d.day, { weekday: 'short', day: 'numeric', month: 'short' }) + (d.partial ? ' (indtil nu)' : '')),
+        h('td', {}, dayName(d.day, { weekday: 'short', day: 'numeric', month: 'short' })
+          + (d.expected ? ' (forventet)' : d.partial ? ' (indtil nu' + (d.day === todayIso && VO.today ? ` · forventet ${fmt(VO.today.expected_dkk, 0)} kr` : '') + ')' : '')),
         h('td', {}, fmt(d.goal, 2) + ' kr'), h('td', {}, chip(d)),
         h('td', {}, d.goal > 0 ? fmt(100 * d.value / d.goal, 1) + ' %' : '–'),
-        h('td', { class: 'ink2' }, { measured: 'målt', old: 'gammel sensor', estimated: 'estimeret', today: 'i dag' }[d.source] || d.source)))));
+        h('td', { class: 'ink2' }, { measured: 'målt', old: 'gammel sensor', estimated: 'estimeret', today: 'i dag', expected: 'forventet (planen)' }[d.source] || d.source)))));
     const year = String(new Date().getFullYear());
     const el = h('div', { class: 'stack' },
       h('div', {}, goalNote, tiles),

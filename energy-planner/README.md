@@ -453,7 +453,11 @@ dashboard → Add card → Manual. They show:
 - **I dag** `sensor.energy_planner_savings_today`: the installation's value today, as "Anlægsværdi"
   in the Økonomi tab (consumption at the buy price minus the net cost), so far (the counters, whole
   hours) and `expected_dkk` for the whole day (plus the plan's hours to midnight, the current hour in
-  full). `title` "Anlægget: +12 kr i dag", `text` "sol +14 kr · batteri −2 kr · forventet +20 kr i alt
+  full). Once tomorrow's real prices are out (about 13:00) the whole of tomorrow is in the plan, and
+  `tomorrow_dkk` / `tomorrow_solar_kwh` (`tomorrow_known`) give its expected value from the plan's
+  hours; the text then ends with "i morgen forventet +45 kr", and the Økonomi tab's "Resultater" shows
+  tomorrow as "(forventet)" and today's expected total next to "indtil nu".
+  `title` "Anlægget: +12 kr i dag", `text` "sol +14 kr · batteri −2 kr · forventet +20 kr i alt
   · sol 9,2 af 18,4 kWh": sun stored instead of sold is a lost sale in the battery's part, matched by
   the sun's part until it is used. `solar_value_dkk` / `battery_value_dkk` are attributes.
 - **Maskiner** `sensor.energy_planner_appliances`: the best start of each appliance in the next 24

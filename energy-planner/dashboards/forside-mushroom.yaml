@@ -53,7 +53,7 @@ cards:
       {{ {'grid_charge': 'teal', 'solar_charge': 'amber', 'discharge': 'blue', 'hold': 'grey'}.get(states(entity), 'grey') }}
     multiline_secondary: true
 
-  # Sparet i dag og forventet for hele dagen
+  # Sparet i dag, forventet for hele dagen, og i morgen når morgendagens priser er kendte (ca. kl. 13)
   - type: custom:mushroom-template-card
     entity: sensor.energy_planner_savings_today
     primary: "{{ state_attr(entity, 'title') }}"

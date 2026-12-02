@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.44.0
+
+- **Tomorrow's expected value, once its real prices are out:** `sensor.energy_planner_savings_today`
+  gets `tomorrow_dkk`, `tomorrow_solar_kwh` and `tomorrow_known`, and its text ends with "i morgen
+  forventet +45 kr", so the Mushroom front card shows it without changes. The value comes from the
+  plan's hours for tomorrow, only when none of its prices are estimated. In the Økonomi tab,
+  "Resultater" shows tomorrow as "(forventet)" and today's expected total next to "indtil nu".
+
 ## 0.43.0
 
 - **Heat pump off above 4.00 kr/kWh, whatever else** (`heat_pump_max_price_dkk`). This comes on top

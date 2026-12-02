@@ -1972,3 +1972,46 @@ def test_in_plug_and_charge_a_later_block_starts_from_the_car_and_falls_back_to_
     assert ha.mode == "home_assistant_rfid" and p._pr["phase"] == "fallback"
     p.car_cycle(later + timedelta(minutes=14, seconds=10))
     assert p._pr is None
+
+
+def _savings_planner(tmp_path, tomorrow_prices: bool):
+    from settings import counter_ids
+    ids = counter_ids(DEFAULTS)
+    day = datetime(2026, 11, 14, tzinfo=TZ)
+    rows = {k: [] for k in (ids["import"], ids["export"], ids["solar"], ids["battery_in"], ids["battery_out"],
+                            DEFAULTS["price_buy_entity"], DEFAULTS["price_sell_entity"])}
+    for h in range(14):
+        ms = (day + timedelta(hours=h)).astimezone(UTC).timestamp() * 1000
+        for k in (ids["import"], ids["export"], ids["solar"], ids["battery_in"], ids["battery_out"]):
+            rows[k].append({"start": ms, "change": 0.2 if k == ids["import"] else 0.0})
+        rows[DEFAULTS["price_buy_entity"]].append({"start": ms, "mean": 2.0})
+        rows[DEFAULTS["price_sell_entity"]].append({"start": ms, "mean": 0.5})
+    ha = make_ha(stats={DEFAULTS["house_load_entity"]: [], **rows})
+    if tomorrow_prices:                                                  # the real prices for the 15th are out
+        ha.attrs[DEFAULTS["price_buy_entity"]] = {"prices": strom_prices("2026-11-14", BUY_TODAY)["prices"]
+                                                  + strom_prices("2026-11-15", BUY_TODAY)["prices"]}
+        ha.attrs[DEFAULTS["price_sell_entity"]] = {"prices": strom_prices("2026-11-14", SELL_TODAY)["prices"]
+                                                   + strom_prices("2026-11-15", SELL_TODAY)["prices"]}
+        ha.attrs["sensor.solcast_pv_forecast_forecast_tomorrow"] = solcast_attrs("2026-11-15")
+    return ha, Planner(ha, tz=TZ, log_path=str(tmp_path / "d.jsonl"))
+
+
+def test_tomorrows_expected_value_once_its_real_prices_are_out(tmp_path):
+    ha, p = _savings_planner(tmp_path, tomorrow_prices=True)
+    snap = p.run_once(datetime(2026, 11, 14, 13, 5, tzinfo=UTC))        # 14:05 local, prices for tomorrow known
+    _, attrs = ha.published["sensor.energy_planner_savings_today"]
+    tom = [r for r in snap["plan"] if r["t"].startswith("2026-11-15")]
+    assert len(tom) == 24 and not any(r["forecast_price"] for r in tom)
+    expect = sum((r["load"] + (r.get("car_pv") or 0) + (r.get("car_grid") or 0) + (r.get("car_bat") or 0)) * r["buy"]
+                 - ((r["grid_load"] + r["grid_bat"] + (r.get("car_grid") or 0)) * r["buy"] - r["pv_exp"] * r["sell"]) for r in tom)
+    assert attrs["tomorrow_known"] and attrs["tomorrow_dkk"] == pytest.approx(expect, abs=0.02)
+    assert "i morgen forventet" in attrs["text"] and attrs["tomorrow_solar_kwh"] > 0
+    assert snap["value_outlook"]["tomorrow"]["known"] and snap["value_outlook"]["today"]["expected_dkk"] == attrs["expected_dkk"]
+
+
+def test_no_tomorrow_value_before_its_prices_are_out(tmp_path):
+    ha, p = _savings_planner(tmp_path, tomorrow_prices=False)
+    snap = p.run_once(datetime(2026, 11, 14, 10, 5, tzinfo=UTC))
+    _, attrs = ha.published["sensor.energy_planner_savings_today"]
+    assert attrs["tomorrow_known"] is False and attrs["tomorrow_dkk"] is None and "i morgen" not in attrs["text"]
+    assert snap["value_outlook"]["tomorrow"]["known"] is False
