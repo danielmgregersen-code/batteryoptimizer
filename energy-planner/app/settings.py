@@ -157,6 +157,7 @@ DEFAULTS = {
     "heat_pump_off_hours": 4,
     "heat_pump_off_percentile": 90,
     "heat_pump_off_min_temp": 10,
+    "heat_pump_max_price_dkk": 4.0,    # above this buy price: off whatever else (0 = no limit)
     "appliances": "Opvask=sensor.shelly_opvaskemaskine_power,Vask+Tørretumbler=sensor.bryggers_shelly_vask_og_torre_effekt",
     "appliance_dryer_min_w": 0,            # the dryer's steady floor from (0 = automatic, 250 W) ...
     "appliance_dryer_max_w": 1500,         # ... to (see appliances.split_series / dryer_band)

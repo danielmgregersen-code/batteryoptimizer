@@ -106,3 +106,23 @@ def test_humidity_missing_reading_and_sun_never_switch_off():
     r = dear_first()
     r[0].update(pv_exp=1.5, sell=0.8)
     assert heatpump.decide(r, NOW, 14.0, 50.0, OPTS)["hvac"] == "on"
+
+
+def test_over_the_hard_price_limit_off_whatever_else():
+    over = rows([4.35] + [5.0] * 4 + [1.0 + 0.05 * i for i in range(19)])       # a very dear day
+    for room, hum in ((14.0, 50.0), (6.0, 50.0), (14.0, 95.0), (None, None)):    # cold, humid, no reading
+        d = heatpump.decide(over, NOW, room, hum, OPTS)
+        assert d["hvac"] == "off" and d["level"] == "off" and "over grænsen 4,00 kr" in d["reason"]
+    sunny = rows([4.35] + [1.0] * 23)
+    sunny[0].update(pv_curt=1.0)                                                  # even with free sun
+    assert heatpump.decide(sunny, NOW, 14.0, 50.0, OPTS)["hvac"] == "off"
+    d = heatpump.decide(over, NOW, 6.0, 50.0, OPTS)
+    assert d["forced_on"]                                                          # on again once under the limit
+    assert all(x["level"] == "off" for x in d["plan"][:5])
+
+
+def test_under_the_limit_only_the_usual_rules_and_the_limit_can_be_switched_off():
+    lv = dict((r["buy"], level) for r, level in heatpump.price_levels(rows([3.9] + [4.5] * 23), NOW, OPTS))
+    assert lv[4.5] == "off" and lv[3.9] != "off"                                   # 3.90: the cheapest of the day
+    no_cap = {**OPTS, "heat_pump_max_price_dkk": 0, "heat_pump_off_hours": 0, "heat_pump_off_percentile": 100}
+    assert all(level != "off" for _, level in heatpump.price_levels(rows([4.5] * 24), NOW, no_cap))

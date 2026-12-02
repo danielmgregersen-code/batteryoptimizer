@@ -39,6 +39,12 @@ def off_threshold(opts: dict, history) -> float:
     return percentile(history, pct)
 
 
+def max_price(opts: dict):
+    """heat_pump_max_price_dkk: above this buy price the heat pump is off, whatever else (0 = no limit)."""
+    v = float((opts or {}).get("heat_pump_max_price_dkk") or 0)
+    return v if v > 0 else None
+
+
 def price_levels(rows: list, now_local: datetime, opts: dict = None, history=None) -> list:
     """[(row, level)] for the plan's rows of the next 24 hours.
 
@@ -55,9 +61,12 @@ def price_levels(rows: list, now_local: datetime, opts: dict = None, history=Non
     off_n = int((opts or {}).get("heat_pump_off_hours", 0) or 0) if opts else 0
     off_day = ranked[-off_n] if off_n and n >= 3 else None
     off_long = off_threshold(opts, history) if opts else None
+    cap = max_price(opts)
     out = []
     for r in window:
-        if (r.get("pv_curt") or 0) > 0.05 or ((r.get("pv_exp") or 0) > 0.05 and r["sell"] <= 0):
+        if cap is not None and r["buy"] >= cap:
+            level = "off"                            # over the hard price limit: off whatever else
+        elif (r.get("pv_curt") or 0) > 0.05 or ((r.get("pv_exp") or 0) > 0.05 and r["sell"] <= 0):
             level = "cheap"
         elif n >= 3 and r["buy"] <= lo:
             level = "cheap"
@@ -95,8 +104,13 @@ def decide(rows: list, now_local: datetime, room_temp, humidity, opts: dict, his
         forced_on = True
     elif room_temp is not None:
         forced_on = False
-    if level == "off":
-        r0 = levels[0][0]
+    r0 = levels[0][0] if levels else None
+    cap = max_price(opts)
+    if level == "off" and cap is not None and r0["buy"] >= cap:
+        # the hard limit: off whatever the garage's temperature, humidity or a missing measurement
+        hvac = "off"
+        reason = f"slukket: {r0['buy']:.2f} kr er over grænsen {cap:.2f} kr".replace(".", ",")
+    elif level == "off":
         if room_temp is None:
             reason = "ingen måling af garagens temperatur: slukker ikke"
         elif forced_on:
