@@ -539,6 +539,12 @@ that mode (a heat pump switched off by someone else is left alone). Below `heat_
 (10 °C in the garage) it runs whatever the price, until the garage is a degree warmer; too humid or no
 temperature reading: no switching off.
 
+**Hard price limit** (`heat_pump_max_price_dkk`, 4.00 kr/kWh; 0 = none): in an hour whose buy price is
+at or above it the heat pump is off whatever else, also below `heat_pump_off_min_temp`, with high
+humidity, without a temperature reading or with free sun. When the price falls below the limit it is
+switched on again (and runs if the garage is under its minimum). The 24-hour plan and the load
+forecast count those hours as off.
+
 ## Outputs
 
 Non-persistent sensors, rewritten every cycle:

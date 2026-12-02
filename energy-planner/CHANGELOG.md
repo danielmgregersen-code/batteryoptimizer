@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.43.0
+
+- **Heat pump off above 4.00 kr/kWh, whatever else** (`heat_pump_max_price_dkk`). This comes on top
+  of the dearest hours. Above the limit it is off even below the minimum temperature, with high
+  humidity, without a temperature reading, or with free sun. The 24-hour plan and the load forecast
+  count those hours as off.
+
 ## 0.42.0
 
 - **Settings that differ from the defaults, and a reset of the car's settings** (Bil tab). The card
