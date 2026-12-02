@@ -456,7 +456,9 @@ dashboard → Add card → Manual. They show:
   full). Once tomorrow's real prices are out (about 13:00) the whole of tomorrow is in the plan, and
   `tomorrow_dkk` / `tomorrow_solar_kwh` (`tomorrow_known`) give its expected value from the plan's
   hours; the text then ends with "i morgen forventet +45 kr", and the Økonomi tab's "Resultater" shows
-  tomorrow as "(forventet)" and today's expected total next to "indtil nu".
+  tomorrow as "(forventet)" and today's expected total next to "indtil nu". `lines` / `text_lines`
+  hold the same as three lines for the Mushroom front card ("Sol +14 kr · batteri −2 kr · forventet
+  +20 kr i alt" / "Sol 9,2 af 18,4 kWh" / "I morgen forventet +45 kr").
   `title` "Anlægget: +12 kr i dag", `text` "sol +14 kr · batteri −2 kr · forventet +20 kr i alt
   · sol 9,2 af 18,4 kWh": sun stored instead of sold is a lost sale in the battery's part, matched by
   the sun's part until it is used. `solar_value_dkk` / `battery_value_dkk` are attributes.

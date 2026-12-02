@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.44.1
+
+- **The front card's value on three lines:** `sensor.energy_planner_savings_today` gets `lines` and
+  `text_lines`: the parts and the expected total, the sun, and tomorrow (once known), each starting
+  with a capital letter. The Mushroom card in `dashboards/forside-mushroom.yaml` uses `text_lines`
+  (copy the card in again). `text` is unchanged.
+
 ## 0.44.0
 
 - **Tomorrow's expected value, once its real prices are out:** `sensor.energy_planner_savings_today`

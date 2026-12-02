@@ -2559,6 +2559,10 @@ class Planner:
         parts = [f"sol {signed(tot['solar_value_dkk'])}", f"batteri {signed(tot['battery_value_dkk'])}",
                  f"forventet {signed(expected)} i alt"] + ([st] if st else []) \
             + ([f"i morgen forventet {signed(tom_value)}"] if tom_known else [])
+        # three lines for the front card: the parts and the expected total, the sun, tomorrow
+        cap = lambda t: t[:1].upper() + t[1:]  # noqa: E731
+        lines = [cap(" · ".join(parts[:3]))] + ([cap(st)] if st else []) \
+            + ([cap(f"i morgen forventet {signed(tom_value)}")] if tom_known else [])
         self.ha.set_state("sensor.energy_planner_savings_today", value, {
             "friendly_name": "Energy Planner anlæggets værdi i dag", "icon": "mdi:piggy-bank",
             "unit_of_measurement": "DKK",
@@ -2568,7 +2572,7 @@ class Planner:
             "solar_kwh": solar, "solar_forecast_kwh": self._solar_forecast_today(now),
             "tomorrow_known": tom_known, "tomorrow_dkk": tom_value, "tomorrow_solar_kwh": tom_solar,
             "title": f"Anlægget: {signed(value)} i dag",
-            "text": " · ".join(parts),
+            "text": " · ".join(parts), "lines": lines, "text_lines": "\n".join(lines),
             "updated": local.isoformat(timespec="seconds")})
 
     LIFETIME_CHUNK_DAYS = 90

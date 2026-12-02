@@ -2006,6 +2006,8 @@ def test_tomorrows_expected_value_once_its_real_prices_are_out(tmp_path):
                  - ((r["grid_load"] + r["grid_bat"] + (r.get("car_grid") or 0)) * r["buy"] - r["pv_exp"] * r["sell"]) for r in tom)
     assert attrs["tomorrow_known"] and attrs["tomorrow_dkk"] == pytest.approx(expect, abs=0.02)
     assert "i morgen forventet" in attrs["text"] and attrs["tomorrow_solar_kwh"] > 0
+    assert len(attrs["lines"]) == 3 and attrs["lines"][0].startswith("Sol ") and "forventet" in attrs["lines"][0] and "kWh" in attrs["lines"][1]
+    assert attrs["lines"][2].startswith("I morgen forventet") and attrs["text_lines"] == "\n".join(attrs["lines"])
     assert snap["value_outlook"]["tomorrow"]["known"] and snap["value_outlook"]["today"]["expected_dkk"] == attrs["expected_dkk"]
 
 
@@ -2014,4 +2016,5 @@ def test_no_tomorrow_value_before_its_prices_are_out(tmp_path):
     snap = p.run_once(datetime(2026, 11, 14, 10, 5, tzinfo=UTC))
     _, attrs = ha.published["sensor.energy_planner_savings_today"]
     assert attrs["tomorrow_known"] is False and attrs["tomorrow_dkk"] is None and "i morgen" not in attrs["text"]
+    assert len(attrs["lines"]) == 2 and "forventet" in attrs["lines"][0] and all(x[0].isupper() for x in attrs["lines"])
     assert snap["value_outlook"]["tomorrow"]["known"] is False

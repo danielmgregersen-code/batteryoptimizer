@@ -57,7 +57,8 @@ cards:
   - type: custom:mushroom-template-card
     entity: sensor.energy_planner_savings_today
     primary: "{{ state_attr(entity, 'title') }}"
-    secondary: "{{ state_attr(entity, 'text') }}"
+    # tre linjer: sol, batteri og forventet i alt / solproduktion / i morgen (når priserne er kendte)
+    secondary: "{{ state_attr(entity, 'text_lines') or state_attr(entity, 'text') }}"
     icon: mdi:piggy-bank
     icon_color: green
     multiline_secondary: true
