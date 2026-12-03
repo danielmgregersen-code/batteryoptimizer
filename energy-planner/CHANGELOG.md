@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.44.2
+
+- **The "entity missing" warning goes away once the entity is back:** the entities were only checked
+  when the load profile was rebuilt (every 6 h), so after the Kia integration was re-authorised the
+  car battery's warning stayed. Now they are checked every planning cycle, and the log only notes
+  changes.
+
 ## 0.44.1
 
 - **The front card's value on three lines:** `sensor.energy_planner_savings_today` gets `lines` and

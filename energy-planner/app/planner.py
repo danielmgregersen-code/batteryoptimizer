@@ -223,7 +223,6 @@ class Planner:
         if self._profile and self._profile_at and now - self._profile_at < PROFILE_MAX_AGE:
             return self._profile
         default_kwh = float(opts["default_load_kw"])
-        self.entity_check = self._check_entities(opts)
         try:
             ids = [opts["house_load_entity"]]
             for key in ("car_power_entity", "battery_charge_power_entity", "pv_power_entity"):
@@ -1116,8 +1115,12 @@ class Planner:
             result[e] = "missing" if state is None else (
                 "unavailable" if state in ("unavailable", "unknown") else "ok")
         bad = {e: s for e, s in result.items() if s != "ok"}
-        if bad:
-            log.warning("entity check: %s", bad)
+        if bad != getattr(self, "_entity_bad_logged", {}):      # log only when the list changes
+            if bad:
+                log.warning("entity check: %s", bad)
+            elif getattr(self, "_entity_bad_logged", None):
+                log.info("entity check: all ok again")
+            self._entity_bad_logged = bad
         return result
 
     # ---- one cycle -----------------------------------------------------------
@@ -1129,6 +1132,9 @@ class Planner:
         opts = self.options_fn()
         now = (now or datetime.now(UTC)).astimezone(UTC)
         warnings = []
+        # every cycle (not only when the load profile is rebuilt every 6 h): an entity that is back
+        # clears its warning at once, and a new problem shows at once
+        self.entity_check = self._check_entities(opts)
 
         buy, sell, buy_fc = self._prices(opts, now)
         if not buy or not sell:

@@ -467,7 +467,8 @@ dashboard → Add card → Manual. They show:
   cost and the saving against starting now, `appliances` the details). See *Appliances* below.
 - **Advarsler** `sensor.energy_planner_warnings` (number of messages, `messages`): shown only when
   something needs attention (car/Kia problems, manual control, planning errors, missing entities,
-  the THOR's own schedule).
+  the THOR's own schedule). The configured entities are checked every planning cycle, so a missing
+  entity shows within minutes and its warning goes away as soon as it is back.
 
 ## Lifetime value and payback (Økonomi tab)
 

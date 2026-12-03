@@ -2018,3 +2018,25 @@ def test_no_tomorrow_value_before_its_prices_are_out(tmp_path):
     assert attrs["tomorrow_known"] is False and attrs["tomorrow_dkk"] is None and "i morgen" not in attrs["text"]
     assert len(attrs["lines"]) == 2 and "forventet" in attrs["lines"][0] and all(x[0].isupper() for x in attrs["lines"])
     assert snap["value_outlook"]["tomorrow"]["known"] is False
+
+
+def test_an_entity_that_is_back_clears_its_warning_at_the_next_cycle(tmp_path):
+    ha = car_ha()
+    soc = DEFAULTS["car_soc_entity"]
+    ha.numbers.pop(soc, None)
+    ha.texts.pop(soc, None)                                     # the Kia integration needs re-authorising
+    p = Planner(ha, tz=TZ, log_path=str(tmp_path / "d.jsonl"), car_log_path=str(tmp_path / "c.jsonl"))
+    now = datetime(2026, 11, 14, 19, 30, tzinfo=UTC)
+    snap = p.run_once(now)
+    assert snap["entity_check"][soc] == "missing"
+    import re
+
+    def bad_count():
+        msg = next(m for m in ha.published["sensor.energy_planner_warnings"][1]["messages"] if "mangler eller er" in m)
+        return int(re.match(r"(\d+) entitet", msg)[1])
+    before = bad_count()
+    ha.numbers[soc] = 45.0                                      # re-authorised: measuring again
+    ha.texts[soc] = "45"
+    snap = p.run_once(now + timedelta(minutes=5))               # long before the profile is rebuilt (6 h)
+    assert snap["entity_check"][soc] == "ok"
+    assert bad_count() == before - 1                            # the warning no longer counts it
