@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.44.3
+
+- **An icon and a logo** instead of Home Assistant's placeholder: a sun and a half-full battery with a
+  lightning bolt on dark blue (`icon.png`), and the same with "Energy Planner" (`logo.png`). They are
+  drawn by `tools/make_icons.py`.
+
 ## 0.44.2
 
 - **The "entity missing" warning goes away once the entity is back:** the entities were only checked

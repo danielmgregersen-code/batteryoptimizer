@@ -602,6 +602,9 @@ These are starting values in the add-on options, not measurements:
 
 ## Development
 
+The add-on's `icon.png` (256×256) and `logo.png` (500×200) are drawn by `tools/make_icons.py`
+(Pillow): run it in the add-on folder to make them again.
+
 ```
 cd energy-planner/tests && python -m pytest -q
 python tools/simulate.py --shaped      # optimiser on real prices/forecast, no Home Assistant needed
