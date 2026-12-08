@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.46.0
+
+- **The plan's fuse limit uses the measured phases:** instead of counting the house load as if it
+  were all on one phase, it is spread over the three phases plus the house's measured skew (the
+  worst phase above the mean of the three). The current hour uses the skew measured now, the hours
+  after the 95th percentile of the last 7 days. The worst case is used only when the measurements
+  fail. This gives more room for the car and the battery at the same time, within 22 A.
+
 ## 0.45.0
 
 - **The live fuse guard measures the real grid current:** the current per phase is now the grid power

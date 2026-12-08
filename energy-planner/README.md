@@ -303,8 +303,13 @@ The car (16 A = 11 kW over three phases) and grid charging of the house battery 
 phase) on top of the house load can come close to a 25 A main fuse.
 
 - **The plan** keeps the worst phase below `main_fuse_amps` − `fuse_margin_amps` (25 − 3 = 22 A)
-  in every hour. Car and battery are three-phase; the house load is counted as if it were all on one
-  phase (conservative). The LP decides which of the two gets less. Example: car 16 A + house
+  in every hour. Car and battery are three-phase. The house load is spread over the three phases
+  plus its measured skew: how far the worst phase is above the mean of the three (car, battery and
+  inverter are even, so this is the house's own). The current hour uses the skew measured now, the
+  hours after the 95th percentile of the last 7 days (`/data/phase_unbalance.json`, a sample at each
+  reading of the phases). Only when the measurements fail now, or there are fewer than 30 samples,
+  is the house load counted as if it were all on one phase (the worst case). The plan's `fuse` shows
+  `mode` (measured / worst_case), `unbalance_now` and `unbalance_ahead`. The LP decides which of the two gets less. Example: car 16 A + house
   0.8 kW (3.5 A) leaves about 2.5 A, i.e. ~1.7 kW, for the battery.
 - **The live guard** uses the grid current per phase, from the grid power per phase and the grid
   voltage: `grid_power_entities` (`sensor.growatt_ac_power_to_grid_l1..3`, what is actually drawn

@@ -106,10 +106,13 @@ PHASE_KV = 0.23          # kV per phase: 1 kW on one phase = 4.35 A, 1 kW over t
 
 def solve(buy, sell, pv, load, dt, soc0_kwh, params: BatteryParams,
           terminal_value: float, allow_grid_charge: bool = True, car: CarParams = None,
-          fuse_amps: float = None, export_min_price: float = None, charge_lines: list = None) -> Plan:
+          fuse_amps: float = None, export_min_price: float = None, charge_lines: list = None,
+          fuse_unbalance: list = None) -> Plan:
     """fuse_amps: amps per phase available for the main fuse (fuse minus margin), or None.
     Per step the worst phase is kept below it: car and grid charging of the battery are
-    three-phase, the house load is counted as if it were all on one phase (conservative).
+    three-phase, the house load is counted as if it were all on one phase (conservative) - or, with
+    fuse_unbalance (A per step, measured: how much the worst phase is above the mean of the three),
+    spread over the three phases plus that unbalance.
     export_min_price: no export in hours whose (hourly) sell price is below it.
     charge_lines: per step [(a, b)]: kWh stored in the step <= a + b * SoC at its start (the BMS
     tapering the last part, see batterycurve.step_lines)."""
@@ -180,8 +183,13 @@ def solve(buy, sell, pv, load, dt, soc0_kwh, params: BatteryParams,
         if fuse_amps is not None:
             three, one = 1.0 / (3 * PHASE_KV), 1.0 / PHASE_KV          # A per kW
             # never infeasible: the house load alone may exceed it (then car and battery get nothing)
-            rhs = max(float(fuse_amps) * dt[t], load[t] * one)
-            ub({(t, GRID_LOAD): one, (t, GRID_BAT): three, (t, GRID_CAR): three}, rhs)
+            if fuse_unbalance is not None and t < len(fuse_unbalance) and fuse_unbalance[t] is not None:
+                u = max(0.0, float(fuse_unbalance[t]))
+                rhs = max((float(fuse_amps) - u) * dt[t], load[t] * three)
+                ub({(t, GRID_LOAD): three, (t, GRID_BAT): three, (t, GRID_CAR): three}, rhs)
+            else:
+                rhs = max(float(fuse_amps) * dt[t], load[t] * one)
+                ub({(t, GRID_LOAD): one, (t, GRID_BAT): three, (t, GRID_CAR): three}, rhs)
 
     lo = min(params.soc_floor_kwh, soc0_kwh)
     hi = max(params.soc_ceiling_kwh, soc0_kwh)

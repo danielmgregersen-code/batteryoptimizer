@@ -2063,3 +2063,17 @@ def test_phase_amps_from_the_grid_power_and_the_voltage_between_two_phases(tmp_p
     ha.numbers.pop(pw[2])                                                         # one power missing: current sensors
     assert p._phase_amps(DEFAULTS) == [1.0, 1.0, 1.0]
     assert p._phase_amps({**DEFAULTS, "grid_power_entities": ""}) == [1.0, 1.0, 1.0]
+
+
+def test_fuse_unbalance_from_measurements_with_the_worst_case_as_fallback(tmp_path):
+    p = Planner(make_ha(), tz=TZ, log_path=str(tmp_path / "d.jsonl"))
+    assert Planner.unbalance([20.0, 14.0, 14.0]) == 4.0
+    assert p.fuse_unbalance([20.0, 14.0, 14.0], 5) == (None, "worst_case")          # too few samples yet
+    now = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
+    for i in range(100):                                                          # 99 calm minutes, one skewed
+        p._record_unbalance([10.0, 10.0, 10.0 + (6.0 if i == 50 else 0.5)], now - timedelta(minutes=i))
+    unb, mode = p.fuse_unbalance([20.0, 14.0, 14.0], 5)
+    assert mode == "measured" and unb[0] == 4.0 and len(unb) == 5
+    assert unb[1] == pytest.approx(0.33, abs=0.01)                                # the 95th percentile
+    assert p.fuse_unbalance(None, 5) == (None, "worst_case")                       # measurements failing now
+    assert (tmp_path / "phase_unbalance.json").exists()

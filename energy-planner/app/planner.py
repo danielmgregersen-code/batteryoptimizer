@@ -188,6 +188,7 @@ class Planner:
         self._session_ended_at = None     # the charger ended the session on its own (not through HA)
         self._car_prod_prev = False
         self._fuse_rate_cap = None     # battery charge rate (%) capped live by the main fuse guard
+        self.unbalance_path = os.path.join(os.path.dirname(log_path) or ".", "phase_unbalance.json")
         self._raw_options_fn = options_fn
         self.options_fn = lambda: self._with_learned(self._raw_options_fn())
         self._profile = None
@@ -352,12 +353,55 @@ class Planner:
                     v /= math.sqrt(3.0)                  # measured between two phases
                 amps.append(round(abs(w) / v, 2))
             if amps:
+                self._record_unbalance(amps)
                 return amps
         ids = split_csv(opts.get("grid_current_entities") or "")
         if not ids:
             return None
         vals = [self.ha.number(e) for e in ids]
-        return None if any(v is None for v in vals) else vals
+        if any(v is None for v in vals):
+            return None
+        self._record_unbalance(vals)
+        return vals
+
+    # ---- the house's measured phase unbalance, for the plan's fuse limit (0.46.0) --------------------
+    UNBALANCE_DAYS = 7
+    UNBALANCE_MIN_SAMPLES = 30
+
+    @staticmethod
+    def unbalance(phases) -> float:
+        """How far the worst phase is above the mean of the three (A). Car, battery and inverter are
+        three-phase and even, so this is the house's own skew."""
+        a = [abs(float(x)) for x in phases]
+        return round(max(a) - sum(a) / len(a), 2)
+
+    def _record_unbalance(self, phases, now: datetime = None):
+        now = (now or datetime.now(UTC)).astimezone(UTC)
+        samples = getattr(self, "_unbalance_samples", None)
+        if samples is None:
+            raw = pvd.load_json(self.unbalance_path, []) if hasattr(self, "unbalance_path") else []
+            samples = self._unbalance_samples = [(datetime.fromisoformat(t), u) for t, u in raw]
+        samples.append((now, self.unbalance(phases)))
+        cutoff = now - timedelta(days=self.UNBALANCE_DAYS)
+        while samples and samples[0][0] < cutoff:
+            samples.pop(0)
+        if not getattr(self, "_unbalance_saved", None) or now - self._unbalance_saved > timedelta(minutes=30):
+            self._unbalance_saved = now
+            if hasattr(self, "unbalance_path"):
+                pvd.save_json(self.unbalance_path, [(t.isoformat(), u) for t, u in samples[-12000:]])
+
+    def fuse_unbalance(self, phases, steps: int):
+        """Per plan step, the unbalance the fuse limit counts with: measured now for the current hour, the
+        95th percentile of the last 7 days for the hours after. None (worst case: the house load all on
+        one phase) when the measurements fail now or there are too few."""
+        if not phases:
+            return None, "worst_case"
+        now_u = self.unbalance(phases)
+        vals = sorted(u for _, u in getattr(self, "_unbalance_samples", None) or [])
+        if len(vals) < self.UNBALANCE_MIN_SAMPLES:
+            return None, "worst_case"
+        p95 = vals[min(len(vals) - 1, int(0.95 * len(vals)))]
+        return [now_u] + [p95] * max(0, steps - 1), "measured"
 
     def _fuse_guard_battery(self, live: dict, opts: dict) -> dict:
         """Lower the battery's grid charge rate while the worst phase is above the fuse minus 1 A and
@@ -839,14 +883,15 @@ class Planner:
         return (pl2, cp2, info) if ok else (pl, cp, info)
 
     def _car_preview(self, horizon, now, opts, params, soc0, tv, fuse_amps, exp_min, car_soc, full, departure,
-                     charge_lines=None):
+                     charge_lines=None, fuse_unb=None):
         """What the plan would do with the car if it were plugged in now (nothing is written)."""
         cp, info = carmod.build_car_params(horizon, now, self.tz, opts, "suspended_evse", car_soc,
                                            full=full, departure=departure, extra=self._car_extra)
         if cp is None:
             return None
         fn = (lambda c: solve(horizon.buy, horizon.sell, horizon.pv, horizon.load, horizon.dt, soc0, params, tv,
-                              car=c, fuse_amps=fuse_amps, export_min_price=exp_min, charge_lines=charge_lines))
+                              car=c, fuse_amps=fuse_amps, export_min_price=exp_min, charge_lines=charge_lines,
+                                     fuse_unbalance=fuse_unb))
         crit = car_soc is not None and car_soc < float(opts["car_critical_start_pct"])
         pl, cp, dropped = self._min_session(fn, cp, opts, critical=crit)
         pl, cp, one = self._one_session(fn, pl, cp, opts, critical=crit)
@@ -1266,12 +1311,17 @@ class Planner:
 
         fuse_amps = (float(opts["main_fuse_amps"]) - float(opts.get("fuse_margin_amps", 0))
                      if opts.get("main_fuse_amps") else None)
+        # the house's phase skew as measured (worst case - the house all on one phase - only when the
+        # measurements fail)
+        phases_now = self._phase_amps(opts) if fuse_amps is not None else None
+        fuse_unb, fuse_mode = self.fuse_unbalance(phases_now, len(horizon)) if fuse_amps is not None else (None, None)
         exp_min = float(opts["export_min_price"]) if opts.get("export_control") and opts.get("export_min_price") is not None else None
         charge_lines, curve_info = self._charge_lines(opts, horizon)
         crit = bool(car_params) and (carmod.needs(car_soc, status == "charging", opts)["critical"]
                                      or bool(car_info.get("overdue")))
         car_solve = (lambda c: solve(horizon.buy, horizon.sell, horizon.pv, horizon.load, horizon.dt, soc0, params, tv,
-                                     car=c, fuse_amps=fuse_amps, export_min_price=exp_min, charge_lines=charge_lines))
+                                     car=c, fuse_amps=fuse_amps, export_min_price=exp_min, charge_lines=charge_lines,
+                                     fuse_unbalance=fuse_unb))
         keep_first = bool(car_params) and status == "charging"
         plan, car_params, _ = self._min_session(car_solve, car_params, opts, keep_first=keep_first, critical=crit)
         plan, car_params, one_session = self._one_session(car_solve, plan, car_params, opts,
@@ -1280,14 +1330,17 @@ class Planner:
             car_info["one_session"] = one_session
         solar_only = solve(horizon.buy, horizon.sell, horizon.pv, horizon.load, horizon.dt, soc0, params, tv,
                            allow_grid_charge=False, car=car_params, fuse_amps=fuse_amps, export_min_price=exp_min,
+                           fuse_unbalance=fuse_unb,
                            charge_lines=charge_lines)
-        phases = self._phase_amps(opts)
+        phases = phases_now if fuse_amps is not None else self._phase_amps(opts)
         if opts.get("main_fuse_amps") and (split_csv(opts.get("grid_power_entities") or "")
                                            or split_csv(opts.get("grid_current_entities") or "")) and phases is None:
             warnings.append("the phase current sensors (grid_power_entities / grid_current_entities) are unavailable - "
                             "no live main fuse guard, the plan still respects the fuse")
         fuse = {"fuse_amps": opts.get("main_fuse_amps"), "margin_amps": opts.get("fuse_margin_amps"),
-                "plan_limit_amps": fuse_amps, "phase_amps": phases,
+                "plan_limit_amps": fuse_amps, "phase_amps": phases, "mode": fuse_mode,
+                "unbalance_now": fuse_unb[0] if fuse_unb else None,
+                "unbalance_ahead": fuse_unb[1] if fuse_unb and len(fuse_unb) > 1 else None,
                 "max_phase_amps": round(max(abs(a) for a in phases), 1) if phases else None,
                 "battery_rate_cap_pct": self._fuse_rate_cap}
         if car_params:
@@ -1311,7 +1364,7 @@ class Planner:
         if preview_args:
             try:
                 car_preview = self._car_preview(horizon, now, opts, params, soc0, tv, fuse_amps, exp_min, *preview_args,
-                                                charge_lines=charge_lines)
+                                                charge_lines=charge_lines, fuse_unb=fuse_unb)
             except Exception as e:  # the preview must never stop planning
                 log.info("car preview skipped: %s", e)
 

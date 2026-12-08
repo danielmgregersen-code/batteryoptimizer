@@ -161,3 +161,23 @@ def test_no_export_in_hours_below_the_export_price():
     assert lim.pv_exp[1] == pytest.approx(0.0, abs=1e-9) and lim.pv_curt[1] > 4.0      # curtailed (battery full)
     assert lim.pv_exp[2] >= 0.0 and lim.pv_exp[0] > 4.0 and lim.pv_exp[3] > 4.0
     assert free.pv_exp[0] == pytest.approx(lim.pv_exp[0])
+
+
+def test_measured_unbalance_instead_of_the_house_on_one_phase():
+    from optimizer import CarParams
+    T = 4
+    car = CarParams(available=[True] * T, max_kw=11.04, eta=0.92, soc0_kwh=30.0, max_kwh=99.0, value_dkk_per_kwh=1.25)
+    load = [2.0] * T
+
+    def plan(unb):
+        pl, _ = run([0.5] * T, [0.1] * T, [0.0] * T, load, soc0_pct=10, car=car, tv=3.0, fuse_amps=22,
+                    fuse_unbalance=unb)
+        return pl
+    calm, skewed = plan([0.5] * T), plan([5.0] * T)
+    for pl, u in ((calm, 0.5), (skewed, 5.0)):                   # the worst phase: the mean plus the unbalance
+        amps = (pl.grid_car + pl.grid_bat + pl.grid_load) / 0.69 + u
+        assert amps.max() <= 22 + 1e-6
+    assert (calm.grid_car + calm.grid_bat).sum() > (skewed.grid_car + skewed.grid_bat).sum() + 5.0
+    worst = run([0.5] * T, [0.1] * T, [0.0] * T, load, soc0_pct=10, car=car, tv=3.0, fuse_amps=22)[0]
+    none = plan([None] * T)                                      # no measurement: the worst case again
+    assert (none.grid_car + none.grid_bat).sum() == pytest.approx((worst.grid_car + worst.grid_bat).sum(), abs=1e-6)
