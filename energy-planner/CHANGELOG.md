@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.45.0
+
+- **The live fuse guard measures the real grid current:** the current per phase is now the grid power
+  per phase (`grid_power_entities`, `sensor.growatt_ac_power_to_grid_l1..3`) divided by the phase
+  voltage (`grid_voltage_entities`, `sensor.growatt_grid_voltage_l1..3`; 400 V between two phases
+  ÷ √3). `sensor.growatt_grid_current_l1..3` are the inverter's own currents and read far too low,
+  so the guard never acted. The current sensors stay as a fallback.
+
 ## 0.44.3
 
 - **An icon and a logo** instead of Home Assistant's placeholder: a sun and a half-full battery with a

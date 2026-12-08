@@ -324,9 +324,37 @@ class Planner:
 
     # ---- main fuse ----------------------------------------------------------------
     def _phase_amps(self, opts: dict):
-        """Grid current per phase (A), or None if not configured or any phase is unavailable."""
+        """Grid current per phase (A), or None if not configured or any phase is unavailable.
+
+        From the grid power per phase and the grid voltage (grid_power_entities / grid_voltage_entities):
+        A = |W| / phase voltage, where a voltage above 300 V is between two phases (400 V) and is divided
+        by sqrt(3); a power in kW is converted. Else, or when one of those is unavailable, the current
+        sensors (grid_current_entities)."""
+        if not opts.get("main_fuse_amps"):
+            return None
+        p_ids = split_csv(opts.get("grid_power_entities") or "")
+        if p_ids:
+            v_ids = split_csv(opts.get("grid_voltage_entities") or "")
+            amps = []
+            for i, e in enumerate(p_ids):
+                w = self.ha.number(e)
+                if w is None:
+                    amps = None
+                    break
+                st = self.ha.state(e) if hasattr(self.ha, "state") else None
+                unit = (((st or {}).get("attributes") or {}).get("unit_of_measurement") or "").lower()
+                if unit == "kw":
+                    w *= 1000.0
+                v = self.ha.number(v_ids[i]) if i < len(v_ids) else None
+                if not v or v < 50:
+                    v = 230.0
+                elif v > 300:
+                    v /= math.sqrt(3.0)                  # measured between two phases
+                amps.append(round(abs(w) / v, 2))
+            if amps:
+                return amps
         ids = split_csv(opts.get("grid_current_entities") or "")
-        if not ids or not opts.get("main_fuse_amps"):
+        if not ids:
             return None
         vals = [self.ha.number(e) for e in ids]
         return None if any(v is None for v in vals) else vals
@@ -1254,8 +1282,9 @@ class Planner:
                            allow_grid_charge=False, car=car_params, fuse_amps=fuse_amps, export_min_price=exp_min,
                            charge_lines=charge_lines)
         phases = self._phase_amps(opts)
-        if opts.get("main_fuse_amps") and split_csv(opts.get("grid_current_entities") or "") and phases is None:
-            warnings.append("the phase current sensors (grid_current_entities) are unavailable - "
+        if opts.get("main_fuse_amps") and (split_csv(opts.get("grid_power_entities") or "")
+                                           or split_csv(opts.get("grid_current_entities") or "")) and phases is None:
+            warnings.append("the phase current sensors (grid_power_entities / grid_current_entities) are unavailable - "
                             "no live main fuse guard, the plan still respects the fuse")
         fuse = {"fuse_amps": opts.get("main_fuse_amps"), "margin_amps": opts.get("fuse_margin_amps"),
                 "plan_limit_amps": fuse_amps, "phase_amps": phases,

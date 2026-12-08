@@ -175,6 +175,9 @@ DEFAULTS = {
     "export_car_min_price": -0.10,
     "main_fuse_amps": 25,
     "fuse_margin_amps": 3,
+    # The live fuse guard: grid power per phase / grid voltage (power first; the current sensors as fallback)
+    "grid_power_entities": "sensor.growatt_ac_power_to_grid_l1,sensor.growatt_ac_power_to_grid_l2,sensor.growatt_ac_power_to_grid_l3",
+    "grid_voltage_entities": "sensor.growatt_grid_voltage_l1,sensor.growatt_grid_voltage_l2,sensor.growatt_grid_voltage_l3",
     "grid_current_entities": "sensor.growatt_grid_current_l1,sensor.growatt_grid_current_l2,sensor.growatt_grid_current_l3",
 }
 

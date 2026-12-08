@@ -2040,3 +2040,26 @@ def test_an_entity_that_is_back_clears_its_warning_at_the_next_cycle(tmp_path):
     snap = p.run_once(now + timedelta(minutes=5))               # long before the profile is rebuilt (6 h)
     assert snap["entity_check"][soc] == "ok"
     assert bad_count() == before - 1                            # the warning no longer counts it
+
+
+def test_phase_amps_from_the_grid_power_and_the_voltage_between_two_phases(tmp_path):
+    ha = make_ha()
+    pw = DEFAULTS["grid_power_entities"].split(",")
+    vt = DEFAULTS["grid_voltage_entities"].split(",")
+    cur = DEFAULTS["grid_current_entities"].split(",")
+    ha.numbers.update({pw[0]: 5520.0, pw[1]: -2300.0, pw[2]: 690.0,             # W; the sign is ignored
+                       vt[0]: 398.4, vt[1]: 400.0, vt[2]: 401.0,               # between two phases
+                       cur[0]: 1.0, cur[1]: 1.0, cur[2]: 1.0})                 # the inverter's own: too low
+    p = Planner(ha, tz=TZ, log_path=str(tmp_path / "d.jsonl"))
+    amps = p._phase_amps(DEFAULTS)
+    assert amps[0] == pytest.approx(5520 / (398.4 / 3 ** 0.5), abs=0.01)        # ~24.0 A
+    assert amps[1] == pytest.approx(2300 / (400 / 3 ** 0.5), abs=0.01) and amps[2] == pytest.approx(3.0, abs=0.05)
+    ha.numbers.update({vt[0]: 230.0, vt[1]: 230.0, vt[2]: 230.0})                # phase to neutral: used as is
+    assert p._phase_amps(DEFAULTS)[0] == pytest.approx(24.0, abs=0.01)
+    plain_state = ha.state
+    ha.state = lambda e: ({"state": "5.52", "attributes": {"unit_of_measurement": "kW"}} if e == pw[0] else plain_state(e))
+    ha.numbers[pw[0]] = 5.52                                                      # a power in kW
+    assert p._phase_amps(DEFAULTS)[0] == pytest.approx(24.0, abs=0.01)
+    ha.numbers.pop(pw[2])                                                         # one power missing: current sensors
+    assert p._phase_amps(DEFAULTS) == [1.0, 1.0, 1.0]
+    assert p._phase_amps({**DEFAULTS, "grid_power_entities": ""}) == [1.0, 1.0, 1.0]

@@ -306,8 +306,14 @@ phase) on top of the house load can come close to a 25 A main fuse.
   in every hour. Car and battery are three-phase; the house load is counted as if it were all on one
   phase (conservative). The LP decides which of the two gets less. Example: car 16 A + house
   0.8 kW (3.5 A) leaves about 2.5 A, i.e. ~1.7 kW, for the battery.
-- **The live guard** uses the grid current per phase (`grid_current_entities`, three sensors, the
-  sign is ignored). Must be the grid meter's currents, not the inverter's AC output. When the
+- **The live guard** uses the grid current per phase, from the grid power per phase and the grid
+  voltage: `grid_power_entities` (`sensor.growatt_ac_power_to_grid_l1..3`, what is actually drawn
+  from or sent to the grid; the sign is ignored, kW converted) divided by the phase voltage from
+  `grid_voltage_entities` (`sensor.growatt_grid_voltage_l1..3`; a value above 300 V is measured
+  between two phases and divided by √3, about 400 V → 230 V). Example: 5.5 kW on L1 at 398 V is 24 A.
+  If one of those is unavailable, the current sensors (`grid_current_entities`) are used. On the
+  Growatt those are the inverter's own currents and read too low, so the car and the dryer behind
+  it are not seen. When the
   highest phase would exceed the fuse − 1 A, the car controller lowers the car's amps (not below 6 A;
   the reason says "begrænset af hovedsikringen"). If the car is at 6 A or not charging, the battery
   check every minute lowers the grid charge rate (production only) and gives it back in 10 % steps
