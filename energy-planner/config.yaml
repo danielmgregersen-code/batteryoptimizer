@@ -1,6 +1,6 @@
 name: "Energy Planner"
 description: "Hour-by-hour planning and control of a Growatt hybrid inverter, home battery and EV charging."
-version: "0.46.0"
+version: "0.47.0"
 slug: "energy_planner"
 init: false
 arch:
@@ -48,7 +48,8 @@ options:
   pv_p10_weight: 0.3
   pv_dampening: "auto"
   pv_dampening_days: 60
-  pv_dampening_half_life_days: 14
+  pv_dampening_half_life_days: 7
+  pv_dampening_recent_clear: true
   pv_dampening_manual: ""
   solcast_push: false
   profile_days: 56
@@ -194,6 +195,7 @@ schema:
   pv_dampening: list(auto|manual|off)
   pv_dampening_days: int(5,180)
   pv_dampening_half_life_days: int(3,90)
+  pv_dampening_recent_clear: bool
   pv_dampening_manual: str?
   solcast_push: bool
   profile_days: int(7,120)

@@ -408,8 +408,12 @@ Solcast does not know about the trees. The add-on learns, per hour of the day, h
 forecast actually arrives, from Solcast's forecast (recorded every cycle in `/data/pv_history.json`)
 and the actual production (`pv_power_entity` statistics), over the last `pv_dampening_days` (60).
 Clear days are rare, so the window is long, but recent weeks count most: an hour `age` days old
-weighs `0.5^(age / pv_dampening_half_life_days)` (14) in the fit, so the sun's changing path and
-growing trees are followed. Each past hour is measured against the clear sky of its own weeks
+weighs `0.5^(age / pv_dampening_half_life_days)` (7) in the fit, so the sun's changing path and
+growing trees are followed. When the sun moves behind (or out from) the trees, waiting for weeks of
+history is too slow, and it is the clear days that show it: an hour with at least 2 clear days
+(clearness ≥ 0.6) in the last 10 days takes its shade from its latest 2 clear days alone
+(`pv_dampening_recent_clear`, on). Cloudy days say little about shade and do not dilute it. Other
+hours use the weighted history. The model's `source` per hour says which (`recent` / `history`). Each past hour is measured against the clear sky of its own weeks
 (the highest p90 within ±10 days of it). Solcast only keeps 14 days of history, so the longer
 window fills up from the add-on's own recordings (kept for 180 days).
 At start it also fetches Solcast's own 14 days of undampened forecast history

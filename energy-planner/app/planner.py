@@ -2379,7 +2379,7 @@ class Planner:
         half = float(opts.get("pv_dampening_half_life_days") or 0) or None
         info["half_life_days"] = half
         model = pvd.fit(self._pv_history, self._pv_actual, ref, self.tz, now, info["days"], float(opts["inverter_kw"]),
-                        half_life_days=half)
+                        half_life_days=half, recent_clear=bool(opts.get("pv_dampening_recent_clear", True)))
         manual = pvd.parse_manual(opts.get("pv_dampening_manual", ""))
         shade = pvd.effective_shade(model["shade"], manual, mode)
         c50, c10, c90, fac = pvd.correct(pv50, pv10, pv90, applied, shade, ref, self.tz)

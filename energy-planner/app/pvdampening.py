@@ -39,6 +39,13 @@ CLIP_SHARE = 0.95           # actual above this share of the inverter's power is
 HISTORY_DAYS = 180
 REF_WINDOW_DAYS = 10.5     # clear-sky reference of a past hour: the highest p90 within this many days of it
 CLEAR_REF_DAYS = 21
+# Fast reaction when the sun moves behind (or comes out from) the trees: an hour with at least
+# RECENT_CLEAR_MIN clear days (clearness >= RECENT_CLEAR_KC) in the last RECENT_CLEAR_DAYS days takes its
+# shade from the latest RECENT_CLEAR_N of them alone, instead of weeks of history.
+RECENT_CLEAR_DAYS = 10
+RECENT_CLEAR_KC = 0.6
+RECENT_CLEAR_MIN = 2
+RECENT_CLEAR_N = 2
 
 
 # ---------------------------------------------------------------- persistence
@@ -160,13 +167,16 @@ def reference_at(idx: list, h: int, t: datetime, fallback: float) -> float:
 
 
 def fit(history: dict, actual_w: dict, ref: list, tz, now: datetime, days: int, inverter_kw: float,
-        half_life_days: float = None) -> dict:
+        half_life_days: float = None, recent_clear: bool = True) -> dict:
     """-> {"shade": [24], "hours": [24] usable hours, "weight": [24] effective (weighted) hours,
     "forecast": [24] mean undampened kWh, "actual": [24] mean kWh, "corrected": [24] mean kWh
     after correction}.
 
     half_life_days: an hour `age` days old counts 0.5^(age / half_life) in the fit, so recent weeks
-    (the sun's path, growing trees) count most while older clear days still help. None = equal."""
+    (the sun's path, growing trees) count most while older clear days still help. None = equal.
+    recent_clear: an hour with RECENT_CLEAR_MIN clear days in the last RECENT_CLEAR_DAYS takes its shade
+    from its latest RECENT_CLEAR_N clear days only ("source" per hour: "recent" or "history"), so the sun
+    moving behind or out from the trees shows after one or two clear days."""
     sxy, sxx, n, wsum = [0.0] * 24, [0.0] * 24, [0] * 24, [0.0] * 24
     sum_f, sum_a = [0.0] * 24, [0.0] * 24
     samples = []
@@ -193,13 +203,24 @@ def fit(history: dict, actual_w: dict, ref: list, tz, now: datetime, days: int, 
         wsum[h] += w
         sum_f[h] += f
         sum_a[h] += a
-        samples.append((h, f, kc, a))
-    shade = []
+        samples.append((h, f, kc, a, t))
+    shade, source, clear_days = [], [], []
+    recent_cut = now - timedelta(days=RECENT_CLEAR_DAYS)
     for h in range(24):
         s = sxy[h] / (sxx[h] + LAMBDA) if n[h] >= MIN_HOURS else 0.0
+        src = "history" if n[h] >= MIN_HOURS else None
+        clear = sorted(((t, f, kc, a) for hh, f, kc, a, t in samples
+                        if hh == h and kc >= RECENT_CLEAR_KC and t >= recent_cut), key=lambda x: x[0])
+        clear_days.append(len(clear))
+        if recent_clear and len(clear) >= RECENT_CLEAR_MIN:
+            last = clear[-RECENT_CLEAR_N:]
+            num = sum(f * kc * (f - a) for _, f, kc, a in last)
+            den = sum((f * kc) ** 2 for _, f, kc, a in last)
+            s, src = num / (den + 0.01), "recent"
         shade.append(round(min(max(s, 0.0), 1.0 - MIN_FACTOR), 3))
+        source.append(src)
     corr = [0.0] * 24
-    for h, f, kc, a in samples:
+    for h, f, kc, a, _ in samples:
         corr[h] += f * (1.0 - shade[h] * kc)
     return {
         "shade": shade,
@@ -208,6 +229,7 @@ def fit(history: dict, actual_w: dict, ref: list, tz, now: datetime, days: int, 
         "forecast": [round(sum_f[h] / n[h], 3) if n[h] else None for h in range(24)],
         "actual": [round(sum_a[h] / n[h], 3) if n[h] else None for h in range(24)],
         "corrected": [round(corr[h] / n[h], 3) if n[h] else None for h in range(24)],
+        "source": source, "recent_clear_days": clear_days,
     }
 
 

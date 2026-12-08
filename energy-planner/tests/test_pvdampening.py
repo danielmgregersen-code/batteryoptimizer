@@ -221,8 +221,8 @@ def test_recent_weeks_count_most_with_a_half_life():
             history[t.isoformat()] = {"p50": f, "p10": f * 0.6, "p90": ref, "applied": 1.0, "limited": False}
             actual[t] = f * (1 - (shade if hl == 14 else 0.0) * k) * 1000.0
     ref = pvd.clear_reference(history, {}, [1.0] * 24, TZ, NOW)
-    equal = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0)
-    recent = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=7)
+    equal = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, recent_clear=False)
+    recent = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=7, recent_clear=False)
     assert recent["shade"][14] > equal["shade"][14] + 0.1
     assert 0.5 < recent["shade"][14] < 0.7                 # ~3/4 of the weight on the last two weeks
     assert recent["weight"][14] < recent["hours"][14]
@@ -248,3 +248,44 @@ def test_old_clear_days_are_measured_against_their_own_season():
     ref = pvd.clear_reference(history, {}, [1.0] * 24, TZ, NOW)
     m = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=14)
     assert m["shade"][14] == pytest.approx(0.0, abs=0.02)
+
+
+
+def _season(change_days_ago, shade_before, shade_after, days=60, clear_every=3):
+    """The sun moves behind the tree at 14:00 `change_days_ago` days ago; a clear day every few days."""
+    history, actual = {}, {}
+    for d in range(1, days + 1):
+        k = 1.0 if d % clear_every == 0 else 0.3
+        shade = shade_after if d <= change_days_ago else shade_before
+        for hl, ref in REF.items():
+            t = (datetime(2026, 11, 14, hl, tzinfo=TZ) - timedelta(days=d)).astimezone(UTC)
+            f = ref * k
+            history[t.isoformat()] = {"p50": f, "p10": f * 0.6, "p90": ref, "applied": 1.0, "limited": False}
+            actual[t] = f * (1 - (shade if hl == 14 else 0.0) * k) * 1000.0
+    return history, actual
+
+
+def test_the_sun_moving_behind_the_trees_shows_after_two_clear_days():
+    history, actual = _season(change_days_ago=7, shade_before=0.0, shade_after=0.8)   # two clear days since
+    ref = pvd.clear_reference(history, {}, [1.0] * 24, TZ, NOW)
+    fast = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=7)
+    slow = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=14, recent_clear=False)
+    assert fast["source"][14] == "recent" and fast["shade"][14] == pytest.approx(0.8, abs=0.05)
+    assert slow["shade"][14] < 0.5                                          # the old way lags behind
+    assert fast["shade"][12] == pytest.approx(0.0, abs=0.02)                # the open hours stay open
+
+
+def test_the_sun_coming_out_from_the_trees_clears_the_shade_as_fast():
+    history, actual = _season(change_days_ago=7, shade_before=0.8, shade_after=0.0)
+    ref = pvd.clear_reference(history, {}, [1.0] * 24, TZ, NOW)
+    m = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=7)
+    assert m["source"][14] == "recent" and m["shade"][14] == pytest.approx(0.0, abs=0.05)
+
+
+def test_one_clear_day_is_not_enough_and_cloudy_days_fall_back_to_the_history():
+    history, actual = _season(change_days_ago=3, shade_before=0.0, shade_after=0.8)   # one clear day since
+    ref = pvd.clear_reference(history, {}, [1.0] * 24, TZ, NOW)
+    m = pvd.fit(history, actual, ref, TZ, NOW, 60, 10.0, half_life_days=7)
+    assert m["recent_clear_days"][14] >= 1
+    if m["recent_clear_days"][14] < pvd.RECENT_CLEAR_MIN:
+        assert m["source"][14] == "history"

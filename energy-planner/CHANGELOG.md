@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.47.0
+
+- **The solar shading correction follows the trees within days:** an hour with at least 2 clear days
+  in the last 10 days takes its shade from its latest 2 clear days alone
+  (`pv_dampening_recent_clear`, on), so when the sun goes behind or comes out from the trees, the
+  forecast on clear days is right after two clear days instead of weeks. Other hours use the
+  weighted history, whose half-life is now 7 days (was 14).
+
 ## 0.46.0
 
 - **The plan's fuse limit uses the measured phases:** instead of counting the house load as if it
