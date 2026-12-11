@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.48.1
+
+- **Solar charging is always load first:** 0.48.0 still used battery first when the plan sold part
+  of the sun in the same hour, with the charge rate capped - but the lowest rate, 10 %, is 1 kW, so
+  with little sun the battery still took it all and the house was bought. Charging from the sun is
+  now always load first with the floor at the SoC (only the surplus is stored). When the plan sells
+  part of the sun, the battery stops at the planned SoC and holds there (battery first with max SoC =
+  SoC, checked every minute), so the rest is sold.
+
 ## 0.48.0
 
 - **Solar charging no longer buys the house's load:** "Lader fra sol" was written as battery first

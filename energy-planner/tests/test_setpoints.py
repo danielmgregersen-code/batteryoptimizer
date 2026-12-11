@@ -107,7 +107,7 @@ def test_partial_solar_storage_caps_the_charge_rate():
     sell = [1.5, 0.2, 0.2, 0.2]
     s = sp(plan_for(buy, 10, pv=[6.0, 0, 0, 0], load=1.0, sell=sell), 10)
     assert s["mode"] == "solar_charge" and s["export_hint"] == "export"
-    assert s["battery_first"] and s["charge_via"] == "battery_first" and s["charge_rate_pct"] < 100
+    assert not s["battery_first"] and s["charge_via"] == "load_first"
 
 
 def test_solar_charge_stores_only_the_surplus_in_load_first():
@@ -129,23 +129,39 @@ def test_small_sun_at_a_high_sell_price_does_not_buy_the_house_load():
     sell = [1.35, 1.19, 1.1, 1.8, 2.5, 2.5]
     pv = [1.1, 1.03, 0.8, 0, 0, 0]
     s = sp(plan_for(buy, 94, pv=pv, load=0.6, sell=sell), 94)
-    if s["mode"] == "solar_charge":
-        assert not s["battery_first"] and s["charge_via"] == "load_first"
     assert not s["grid_charge"]
+    if s["mode"] == "solar_charge":
+        assert not s["battery_first"] and s["charge_via"] == "load_first" and s["min_soc_pct"] == 94
 
 
-def test_storing_sun_while_buying_the_house_keeps_battery_first_with_a_capped_rate():
+def test_solar_charge_is_load_first_even_when_storing_sun_while_buying_the_house():
     from types import SimpleNamespace
-    z = np.zeros(3)
+
     class Plan(SimpleNamespace):
         def __len__(self):
             return 3
+    z = np.zeros(3)
     plan = Plan(dt=np.ones(3), pv_bat=np.array([1.2, 0, 0]), grid_bat=z, bat_load=z, bat_car=None,
-                           pv_exp=z, grid_load=np.array([0.5, 0, 0]), soc_end=np.array([4.0, 4.0, 4.0]),
-                           buy=np.array([1.0, 3.0, 3.0]), sell=np.array([0.2] * 3))
+                pv_exp=z, grid_load=np.array([0.5, 0, 0]), soc_end=np.array([4.0, 4.0, 4.0]),
+                buy=np.array([1.0, 3.0, 3.0]), sell=np.array([0.2] * 3))
     s = sp(plan, 35)
-    assert s["mode"] == "solar_charge" and s["battery_first"] and s["charge_via"] == "battery_first"
-    assert s["charge_rate_pct"] == 15                     # 1.2 kW of a 10 kW inverter, rounded up to 5
+    assert s["mode"] == "solar_charge" and not s["battery_first"] and s["charge_via"] == "load_first"
+    assert s["min_soc_pct"] == 35
+
+
+def test_partial_storage_sells_the_rest_once_the_planned_soc_is_reached():
+    from setpoints import adjust_for_soc
+    buy = [2.0] * 2 + [3.0] * 2
+    sell = [1.5, 0.2, 0.2, 0.2]
+    s = sp(plan_for(buy, 10, pv=[6.0, 0, 0, 0], load=1.0, sell=sell), 10)
+    assert s["mode"] == "solar_charge" and not s["battery_first"]
+    assert adjust_for_soc(s, 10) is s                     # below the target: load first stores the surplus
+    at = adjust_for_soc(s, s["max_soc_pct"])
+    assert at["mode"] == "hold" and at["battery_first"] and at["hold_via"] == "battery_first"
+    assert at["max_soc_pct"] == s["max_soc_pct"] and at["target_reached"]
+    # without export in the plan, reaching the target changes nothing (the plan stores all the surplus)
+    s2 = sp(plan_for([1.0] * 3 + [3.0] * 3, 20, pv=[3.0, 0, 0, 0, 0, 0], load=0.5, sell=0.1), 20)
+    assert adjust_for_soc(s2, 100) is s2
 
 
 def test_export_hint_when_the_plan_sells_sun_now():
