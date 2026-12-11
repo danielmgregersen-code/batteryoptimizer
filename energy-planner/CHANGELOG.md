@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.49.0
+
+- **Sells the sun now when later sun fills the battery:** while charging from the sun, the hour is
+  turned into a sale (battery first, max SoC = SoC) when the sun sells dearer now than in the later
+  sun hours, and those hours' surplus - with an error margin on both sun and use
+  (`solar_sell_now_margin_pct`, 25 %) - still fills the battery to the planned SoC. Otherwise the
+  surplus is stored in load first as in 0.48.1. The panel and the mode text show the expected later
+  sun, the margin and what is missing.
+
 ## 0.48.1
 
 - **Solar charging is always load first:** 0.48.0 still used battery first when the plan sold part

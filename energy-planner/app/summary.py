@@ -69,6 +69,10 @@ def mode_detail(sp: dict) -> str:
         return f"til {sp['max_soc_pct']} %" + (f", ladehastighed {sp['charge_rate_pct']} %" if sp["charge_rate_pct"] < 100 else "")
     if m == "discharge":
         return f"{num(sp['discharge_kw'])} kW, grænse {sp['min_soc_pct']} %"
+    sn = sp.get("sell_now") or {}
+    if sn.get("ok"):
+        return (f"solen sælges nu, batteriet fyldes af senere sol "
+                f"({num(sn['later_kwh'])} kWh ventet med {int(round(sn['margin'] * 100))} % margin, mangler {num(sn['need_kwh'])} kWh)")
     if sp.get("export_hint") == "export":
         return "solen sælges, batteriet gemmes"
     if sp.get("hold_via") == "load_first":

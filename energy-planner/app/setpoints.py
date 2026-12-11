@@ -12,6 +12,10 @@ How the modes map onto the Growatt priorities (verify on the inverter before wri
                 grid, even at the lowest charge rate (10 % = 1 kW). When the plan sells part of the sun
                 now, the battery stops at the planned SoC (max_soc_pct): adjust_for_soc() then holds via
                 battery first with max SoC = SoC, so the rest of the sun is sold.
+                Sell now (sell_now_check): when the sun sells dearer now than in the later sun hours and
+                those hours' surplus - with an error margin on both sun and use - still fills the battery
+                to the planned SoC, the charging waits: hold via battery first with max SoC = SoC now,
+                so all the surplus is sold now and the battery is filled later.
   discharge     load first, min SoC = configured floor + what later hours that are *dearer* than now
                 need from the battery before it is charged again (the configured floor in the
                 dearest hour)
@@ -33,6 +37,7 @@ GRID_CHARGE_KW_MIN = 0.1
 DISCHARGE_KW_MIN = 0.05
 EXPORT_KW_MIN = 0.05
 PRICE_EPS = 0.005         # DKK/kWh: a later hour must be dearer than this to get a reserve
+SELL_NOW_MARGIN = 0.25    # default error margin on later sun (-) and use (+) for selling the sun now
 
 
 def _kw(energy, dt):
@@ -63,8 +68,40 @@ def export_allowed(sell_hour: float, export_min_price: float) -> bool:
     return sell_hour is None or export_min_price is None or float(sell_hour) >= float(export_min_price)
 
 
+def sell_now_check(plan, soc_now_pct: float, target_pct: float, battery, margin: float = SELL_NOW_MARGIN) -> dict:
+    """Can the battery wait for later sun so all of this hour's surplus is sold now?
+
+    Counts the later hours of the same sunny stretch (until the sun is gone or the battery is used) whose
+    sell price is lower than now: what is stored then costs less in lost sales than storing now. Their
+    surplus is taken pessimistically - sun x (1 - margin) minus (house + car) x (1 + margin), at most the
+    battery's charge power - and must cover what the battery still needs to reach the planned SoC."""
+    T = len(plan)
+    cap = battery.capacity_kwh
+    need = max(0.0, (float(target_pct) - float(soc_now_pct)) / 100.0 * cap)
+    sell0 = float(plan.sell[0])
+    later, hours = 0.0, 0
+    for k in range(1, T):
+        dt = float(plan.dt[k])
+        pv = float(plan.pv[k])
+        if pv / max(dt, 1e-6) < CHARGE_KW_MIN:
+            break                                          # the sun is gone
+        car = sum(float(getattr(plan, f)[k]) for f in ("pv_car", "grid_car", "bat_car")
+                  if getattr(plan, f, None) is not None)
+        bat_out = float(plan.bat_load[k]) + (float(plan.bat_car[k]) if plan.bat_car is not None else 0.0)
+        if bat_out / max(dt, 1e-6) > DISCHARGE_KW_MIN:
+            break                                          # the battery is used before it is full
+        if float(plan.sell[k]) >= sell0 - PRICE_EPS:
+            continue                                       # storing then costs as much as now
+        surplus = pv * (1.0 - margin) - (float(plan.load[k]) + car) * (1.0 + margin)
+        later += min(max(surplus, 0.0), battery.max_power_kw * dt) * battery.eta_pv_bat
+        hours += 1
+    return {"ok": need > 0.0 and later >= need, "need_kwh": round(need, 2), "later_kwh": round(later, 2),
+            "hours": hours, "margin": margin}
+
+
 def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
-                     soc_floor_pct: float, soc_ceiling_pct: float, export_min_price: float = None) -> dict:
+                     soc_floor_pct: float, soc_ceiling_pct: float, export_min_price: float = None,
+                     sell_now_margin: float = SELL_NOW_MARGIN) -> dict:
     T = len(plan)
     cap = battery.capacity_kwh
 
@@ -118,6 +155,14 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
         else:
             charge_via = "load_first"
         max_soc = clamp(max(math.ceil(pct(plan.soc_end[j]) - 1e-9), soc_now_ceil))
+    sell_now = None
+    if mode == "solar_charge" and export_allowed(float(plan.sell[0]), export_min_price):
+        sell_now = sell_now_check(plan, soc_now_pct, max_soc, battery, sell_now_margin)
+        if sell_now["ok"]:
+            # Sell all of this hour's surplus and fill the battery from the cheaper later sun instead.
+            mode, charge_via, run_target = "hold", None, None
+            exp = exp + chg_pv
+            max_soc = None
     hold_via = None
     if mode == "hold":
         # Hold = no discharge. Load first with the floor at the SoC now does that and still lets surplus
@@ -148,6 +193,7 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
         "battery_first": mode not in ("discharge",) and hold_via != "load_first" and charge_via != "load_first",
         "hold_via": hold_via,
         "charge_via": charge_via,
+        "sell_now": sell_now,
         "grid_charge": bool(grid_charge),
         "max_soc_pct": max_soc,
         "charge_rate_pct": charge_rate,

@@ -143,7 +143,8 @@ def test_solar_charge_is_load_first_even_when_storing_sun_while_buying_the_house
     z = np.zeros(3)
     plan = Plan(dt=np.ones(3), pv_bat=np.array([1.2, 0, 0]), grid_bat=z, bat_load=z, bat_car=None,
                 pv_exp=z, grid_load=np.array([0.5, 0, 0]), soc_end=np.array([4.0, 4.0, 4.0]),
-                buy=np.array([1.0, 3.0, 3.0]), sell=np.array([0.2] * 3))
+                buy=np.array([1.0, 3.0, 3.0]), sell=np.array([0.2] * 3), pv=np.array([1.2, 0, 0]),
+                load=np.array([0.5, 0.5, 0.5]))
     s = sp(plan, 35)
     assert s["mode"] == "solar_charge" and not s["battery_first"] and s["charge_via"] == "load_first"
     assert s["min_soc_pct"] == 35
@@ -209,3 +210,59 @@ def test_export_allowed_from_the_hourly_price():
 def test_no_export_limit_without_export_control():
     s = derive_setpoints(plan_for([2.0] * 3, 50, sell=[-0.05, 0.3, 0.3]), 50, P, 10.0, 10, 100)
     assert s["export_limit_pct"] is None and s["export_allowed"] is True
+
+
+
+def test_the_lp_case_from_a_dear_morning_sells_now_or_stores_only_the_surplus():
+    from setpoints import sell_now_check
+    sell = [1.35, 1.19, 1.1, 1.0, 1.0, 1.8, 2.5, 2.5]
+    pv = [1.1, 1.5, 2.0, 1.5, 0.8, 0, 0, 0]
+    buy = [2.6, 2.5, 2.4, 2.4, 2.6, 3.5, 4.2, 4.2]
+    plan = plan_for(buy, 94, pv=pv, load=0.6, sell=sell)
+    assert sell_now_check(plan, 94, 100, P, 0.25)["ok"]
+    s = sp(plan, 94)
+    assert not s["grid_charge"]
+    assert s["mode"] != "solar_charge" or not s["battery_first"]       # never sun into the battery before the house
+
+
+def test_sell_now_check_needs_enough_later_sun_and_a_lower_later_price():
+    from types import SimpleNamespace
+    from setpoints import sell_now_check
+
+    class Plan(SimpleNamespace):
+        def __len__(self):
+            return len(self.sell)
+
+    def plan(sell, pv, load=0.6):
+        n = len(sell)
+        z = np.zeros(n)
+        return Plan(dt=np.ones(n), sell=np.array(sell), pv=np.array(pv), load=np.full(n, load),
+                    pv_bat=np.r_[0.5, z[1:]], grid_bat=z, bat_load=z, bat_car=None, pv_car=None, grid_car=None,
+                    pv_exp=z, grid_load=z, soc_end=np.full(n, 7.75), buy=np.full(n, 2.5))
+    # need 6 % of 7.75 = 0.47 kWh; later surplus 1.5 x 0.75 - 0.6 x 1.25 = 0.375 x 0.97 per hour
+    assert sell_now_check(plan([1.35, 1.19, 1.19, 0], [1.1, 1.5, 1.5, 0]), 94, 100, P, 0.25)["ok"]
+    assert not sell_now_check(plan([1.35, 1.19, 0], [1.1, 1.5, 0]), 94, 100, P, 0.25)["ok"]       # one hour: too little
+    assert not sell_now_check(plan([1.35, 1.6, 1.6, 0], [1.1, 1.5, 1.5, 0]), 94, 100, P, 0.25)["ok"]  # later is dearer
+    assert not sell_now_check(plan([1.35, 1.19, 1.19, 0], [1.1, 1.5, 1.5, 0]), 94, 100, P, 0.6)["ok"]  # bigger margin
+
+
+def test_sell_now_turns_solar_charging_into_a_battery_first_hold():
+    from types import SimpleNamespace
+
+    class Plan(SimpleNamespace):
+        def __len__(self):
+            return len(self.sell)
+    n = 4
+    z = np.zeros(n)
+    plan = Plan(dt=np.ones(n), sell=np.array([1.35, 1.19, 1.19, 0.5]), pv=np.array([1.1, 2.0, 2.0, 0.0]),
+                load=np.full(n, 0.6), pv_bat=np.array([0.3, 0.2, 0.0, 0.0]), grid_bat=z, bat_load=z, bat_car=None,
+                pv_car=None, grid_car=None, pv_exp=np.array([0.2, 1.2, 1.4, 0]), grid_load=z,
+                soc_end=np.array([7.6, 7.75, 7.75, 7.75]), buy=np.full(n, 2.5))
+    s = sp(plan, 94)
+    assert s["sell_now"]["ok"]
+    assert s["mode"] == "hold" and s["battery_first"] and s["hold_via"] == "battery_first"
+    assert s["max_soc_pct"] == 94 and s["min_soc_pct"] <= 94 and s["export_hint"] == "export"
+    # the same plan without cheaper later sun keeps charging the surplus in load first
+    plan.sell = np.array([1.35, 1.6, 1.6, 0.5])
+    s = sp(plan, 94)
+    assert s["mode"] == "solar_charge" and s["charge_via"] == "load_first" and not s["sell_now"]["ok"]

@@ -50,7 +50,8 @@ DEFAULTS = {
     "pv_dampening": "auto",
     "pv_dampening_days": 60,
     "pv_dampening_half_life_days": 7,
-    "pv_dampening_recent_clear": True,   # an hour's latest clear days alone set its shade (see pvdampening)
+    "pv_dampening_recent_clear": True,
+    "solar_sell_now_margin_pct": 25,     # error margin on later sun/use before the sun is sold now (setpoints)   # an hour's latest clear days alone set its shade (see pvdampening)
     "pv_dampening_manual": "",        # e.g. "14:0.3,15:0.2" = clear-sky factor for those hours
     "solcast_push": False,            # also set the factors in the Solcast integration (daily)
     "profile_days": 56,

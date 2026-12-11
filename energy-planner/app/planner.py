@@ -1370,7 +1370,8 @@ class Planner:
 
         sp = derive_setpoints(plan, soc_pct, params, float(opts["inverter_kw"]),
                               float(opts["soc_floor_pct"]), float(opts["soc_ceiling_pct"]),
-                              export_min_price=exp_min)
+                              export_min_price=exp_min,
+                              sell_now_margin=float(opts.get("solar_sell_now_margin_pct", 25)) / 100.0)
         sp = self._stabilize(sp, plan, now, soc_pct)
         if exp_min is not None:
             sp["export_reason"] = "price" if sp["export_allowed"] else "stopped"

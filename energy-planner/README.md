@@ -591,6 +591,7 @@ The sidebar panel shows the same plan hour by hour, plus the register values cur
 | `grid_charge` | on | on | SoC after the last planned grid hour; once reached, grid charging goes off and max SoC rises to the end of the charging run if the sun continues it (checked every minute) | current |
 | `solar_charge` | off (load first) | off | – (the planned SoC is shown) | current |
 | `solar_charge` once the planned SoC is reached while the plan sells sun | on (hold) | off | current SoC | current |
+| `hold` to sell the sun now (the later sun fills the battery, see below) | on | off | current SoC | current |
 | `discharge` | off (load first) | off | – | `soc_floor_pct` + what later, dearer hours need before the next charge (the configured floor in the dearest hour) |
 | `hold` | off (load first) | off | – | the SoC when the hold started (kept while sun charges the battery) |
 | `hold` while the plan sells the sun | on | off | current SoC | current |
@@ -605,7 +606,17 @@ it puts the sun in the battery *before* the house, so with little sun the house 
 grid, even at the lowest charge rate (10 % of a 10 kW inverter is 1 kW). When the plan sells part of
 the sun in that hour, the battery is charged up to the planned SoC and then held (battery first with
 max SoC = SoC, checked every minute), so the rest is sold. The hand-over from grid charging to the sun
-is load first too. Within a clock hour, hold and
+is load first too.
+
+**Selling the sun now, filling the battery later:** while the plan charges from the sun, the add-on
+checks whether the battery can wait. It counts the later hours of the same sunny stretch (until the sun
+is gone or the battery is used) whose sell price is lower than now, and takes their surplus
+pessimistically: sun × (1 − margin) minus (house + car) × (1 + margin), at most the battery's charge
+power (`solar_sell_now_margin_pct`, 25 %). If that covers what the battery still needs to reach the
+planned SoC, and export is allowed now, the hour becomes a hold via battery first with max SoC = SoC:
+all the surplus is sold at the higher price now and the battery is filled from the cheaper sun later.
+Otherwise the surplus charges the battery in load first. The panel shows the expected later sun, the
+margin and what is missing. Within a clock hour, hold and
 discharge only switch for at least 0.15 kWh through the battery in the rest of the hour, and floor
 changes below 2 percentage points are not written (except when the mode changes). Every value is chosen so a
 planner that stops refreshing leaves the inverter at the planned state, not charging on.

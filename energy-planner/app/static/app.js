@@ -629,6 +629,7 @@
     else if (sp.handed_over) modeDetail = `nettet har ladet sin del, solen lader videre til ${sp.max_soc_pct} %`;
     else if (sp.mode === 'solar_charge') modeDetail = `til ${sp.max_soc_pct} %` + (sp.charge_via === 'load_first' ? ' · kun overskudssol (load first)' : (sp.charge_rate_pct < 100 ? ` · ladehastighed ${sp.charge_rate_pct} %` : ''));
     else if (sp.mode === 'discharge') modeDetail = `${fmt(sp.discharge_kw, 1)} kW · grænse ${sp.min_soc_pct} %`;
+    else if (sp.sell_now && sp.sell_now.ok) modeDetail = `solen sælges nu, batteriet fyldes af senere sol (${fmt(sp.sell_now.later_kwh, 1)} kWh ventet med ${Math.round(sp.sell_now.margin * 100)} % margin, mangler ${fmt(sp.sell_now.need_kwh, 1)} kWh)`;
     else modeDetail = sp.export_hint === 'export' ? 'solen sælges, batteriet gemmes'
       : sp.hold_via === 'load_first' ? `batteriet gemmes (load first, grænse ${sp.min_soc_pct} %), overskudssol lagres` : 'batteriet gemmes til senere';
     if (sp.kept_mode) modeDetail += ' · holder tilstanden inden for timen';
