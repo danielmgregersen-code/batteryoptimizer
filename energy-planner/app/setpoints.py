@@ -6,7 +6,11 @@ Registers (names as in the Node-RED flow):
 
 How the modes map onto the Growatt priorities (verify on the inverter before writing):
   grid_charge   battery first, charge from grid, max SoC = SoC after the last planned grid hour
-  solar_charge  battery first, no grid charging, max SoC = SoC at the end of the charging run
+  solar_charge  only surplus sun into the battery: load first with min SoC = SoC now (the sun covers
+                the house first, the rest charges the battery, nothing is bought for it). Battery first
+                (no grid charging, max SoC = end of the charging run, rate capped to the planned sun
+                charge) only when the plan also sells sun now or deliberately buys the house's load
+                while storing sun - battery first puts the sun in the battery *before* the house.
   discharge     load first, min SoC = configured floor + what later hours that are *dearer* than now
                 need from the battery before it is charged again (the configured floor in the
                 dearest hour)
@@ -81,6 +85,15 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
     dis = _kw(plan.bat_load[0] + bat_car0, plan.dt[0])   # the car counts: on the inverter it is house load
     exp = _kw(plan.pv_exp[0], plan.dt[0])
 
+    def solar_via(j):
+        # Battery first only when the plan sells sun in step j (the rate cap keeps the export) or buys
+        # the house's load while storing sun; otherwise load first stores just the surplus.
+        if j >= T:
+            return "load_first"
+        if _kw(plan.pv_exp[j], plan.dt[j]) > EXPORT_KW_MIN or _kw(plan.grid_load[j], plan.dt[j]) > GRID_CHARGE_KW_MIN:
+            return "battery_first"
+        return "load_first"
+
     grid_charge = grid_charging(0)
     solar_charge = chg_pv > CHARGE_KW_MIN
 
@@ -98,6 +111,8 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
     charge_rate = 100
     run_target = None
     solar_rate = 100
+    charge_via = None
+    handover_via = None
     if mode in ("grid_charge", "solar_charge"):
         # End of the contiguous charging run that starts now ...
         j = 0
@@ -108,15 +123,18 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
             # ... but grid charging only up to the SoC after the last planned grid hour in that run.
             # Charging that the plan leaves to the sun must not be done from the grid.
             last_grid = max(k for k in range(j + 1) if grid_charging(k))
+            handover_via = solar_via(last_grid + 1)
+            if last_grid + 1 < T:
+                solar_rate = _rate_pct(_kw(plan.pv_bat[last_grid + 1], plan.dt[last_grid + 1]), inverter_kw)
             j = last_grid
             charge_rate = _rate_pct(chg_pv + chg_grid, inverter_kw)
-        elif exp > EXPORT_KW_MIN:
-            # The plan stores only part of the sun and sells the rest now: cap the rate so the
-            # battery does not swallow the part meant for export.
-            charge_rate = _rate_pct(chg_pv, inverter_kw)
+        else:
+            charge_via = solar_via(0)
+            if charge_via == "battery_first":
+                # Battery first takes the sun before the house: cap the rate to the planned charge so the
+                # battery does not swallow the part meant for export or for the house.
+                charge_rate = _rate_pct(chg_pv, inverter_kw)
         max_soc = clamp(max(math.ceil(pct(plan.soc_end[j]) - 1e-9), soc_now_ceil))
-        if exp > EXPORT_KW_MIN and chg_pv > CHARGE_KW_MIN:
-            solar_rate = _rate_pct(chg_pv, inverter_kw)
     hold_via = None
     if mode == "hold":
         # Hold = no discharge. Load first with the floor at the SoC now does that and still lets surplus
@@ -144,8 +162,9 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
 
     return {
         "mode": mode,
-        "battery_first": mode not in ("discharge",) and hold_via != "load_first",
+        "battery_first": mode not in ("discharge",) and hold_via != "load_first" and charge_via != "load_first",
         "hold_via": hold_via,
+        "charge_via": charge_via,
         "grid_charge": bool(grid_charge),
         "max_soc_pct": max_soc,
         "charge_rate_pct": charge_rate,
@@ -159,6 +178,7 @@ def derive_setpoints(plan, soc_now_pct: float, battery, inverter_kw: float,
         "grid_target_pct": max_soc if mode == "grid_charge" else None,
         "run_target_pct": run_target,
         "solar_rate_pct": solar_rate,
+        "handover_via": handover_via,
         # Export limit from the current hour's sell price (the hourly price is what is settled).
         "export_allowed": export_allowed(float(plan.sell[0]), export_min_price),
         "export_limit_pct": None if export_min_price is None else (100 if export_allowed(float(plan.sell[0]), export_min_price) else 0),
@@ -172,6 +192,8 @@ def adjust_for_soc(sp: dict, soc_now_pct: float) -> dict:
     In grid_charge, once the battery has reached the grid target and the plan continues charging on
     sun (run target higher), switch to solar charging: grid charging off, max SoC = run target. The
     grid still never charges beyond its own target; the sun is not sold while the plan wants it stored.
+    As in solar_charge, only the surplus sun goes in (load first) unless the plan sells sun or buys the
+    house's load meanwhile (battery first, rate capped).
     """
     if sp.get("mode") != "grid_charge":
         return sp
@@ -179,7 +201,10 @@ def adjust_for_soc(sp: dict, soc_now_pct: float) -> dict:
     if grid is None or run is None or run <= grid or soc_now_pct < grid - 0.5:
         return sp
     out = dict(sp)
-    out.update(mode="solar_charge", grid_charge=False, max_soc_pct=run,
-               charge_rate_pct=sp.get("solar_rate_pct", 100), handed_over=True,
-               min_soc_pct=min(sp["min_soc_pct"], int(math.ceil(soc_now_pct - 1e-9))))
+    via = sp.get("handover_via") or "battery_first"
+    out.update(mode="solar_charge", grid_charge=False, max_soc_pct=run, handed_over=True,
+               charge_via=via, battery_first=via == "battery_first",
+               charge_rate_pct=sp.get("solar_rate_pct", 100) if via == "battery_first" else 100,
+               min_soc_pct=(int(math.ceil(soc_now_pct - 1e-9)) if via == "load_first"
+                            else min(sp["min_soc_pct"], int(math.ceil(soc_now_pct - 1e-9)))))
     return out

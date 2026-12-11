@@ -64,6 +64,8 @@ def mode_detail(sp: dict) -> str:
     if m == "grid_charge":
         return f"til {sp['max_soc_pct']} % med {num(sp['charge_kw'])} kW"
     if m == "solar_charge":
+        if sp.get("charge_via") == "load_first":
+            return f"til {sp['max_soc_pct']} %, kun overskudssol (load first)"
         return f"til {sp['max_soc_pct']} %" + (f", ladehastighed {sp['charge_rate_pct']} %" if sp["charge_rate_pct"] < 100 else "")
     if m == "discharge":
         return f"{num(sp['discharge_kw'])} kW, grænse {sp['min_soc_pct']} %"

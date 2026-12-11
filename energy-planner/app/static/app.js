@@ -627,7 +627,7 @@
     if (sp.mode === 'grid_charge') modeDetail = `til ${sp.max_soc_pct} % med ${fmt(sp.charge_kw, 1)} kW (ladehastighed ${sp.charge_rate_pct} %)`
       + (sp.run_target_pct > sp.max_soc_pct ? `, derefter sol til ${sp.run_target_pct} %` : '');
     else if (sp.handed_over) modeDetail = `nettet har ladet sin del, solen lader videre til ${sp.max_soc_pct} %`;
-    else if (sp.mode === 'solar_charge') modeDetail = `til ${sp.max_soc_pct} %` + (sp.charge_rate_pct < 100 ? ` · ladehastighed ${sp.charge_rate_pct} %` : '');
+    else if (sp.mode === 'solar_charge') modeDetail = `til ${sp.max_soc_pct} %` + (sp.charge_via === 'load_first' ? ' · kun overskudssol (load first)' : (sp.charge_rate_pct < 100 ? ` · ladehastighed ${sp.charge_rate_pct} %` : ''));
     else if (sp.mode === 'discharge') modeDetail = `${fmt(sp.discharge_kw, 1)} kW · grænse ${sp.min_soc_pct} %`;
     else modeDetail = sp.export_hint === 'export' ? 'solen sælges, batteriet gemmes'
       : sp.hold_via === 'load_first' ? `batteriet gemmes (load first, grænse ${sp.min_soc_pct} %), overskudssol lagres` : 'batteriet gemmes til senere';

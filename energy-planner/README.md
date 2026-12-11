@@ -589,14 +589,22 @@ The sidebar panel shows the same plan hour by hour, plus the register values cur
 | Mode | Battery first | Grid charge | Max SoC | Min SoC |
 | --- | --- | --- | --- | --- |
 | `grid_charge` | on | on | SoC after the last planned grid hour; once reached, grid charging goes off and max SoC rises to the end of the charging run if the sun continues it (checked every minute) | current |
-| `solar_charge` | on | off | SoC at the end of the charging run (rate capped if part of the sun is sold) | current |
+| `solar_charge` (the sun covers the house, the surplus is stored) | off (load first) | off | – | current |
+| `solar_charge` while the plan sells sun or buys the house's load | on | off | SoC at the end of the charging run (rate capped to the planned sun charge) | current |
 | `discharge` | off (load first) | off | – | `soc_floor_pct` + what later, dearer hours need before the next charge (the configured floor in the dearest hour) |
 | `hold` | off (load first) | off | – | the SoC when the hold started (kept while sun charges the battery) |
 | `hold` while the plan sells the sun | on | off | current SoC | current |
 
 `hold` is load first with the floor at the SoC: the battery does not discharge, and surplus sun is
 stored instead of sold (also sun the forecast did not expect). Only when the plan sells the sun in
-that hour is it battery first with max SoC = SoC, so the sun goes out. Within a clock hour, hold and
+that hour is it battery first with max SoC = SoC, so the sun goes out.
+
+`solar_charge` works the same way: battery first puts the sun in the battery *before* the house, so
+with little sun the house is bought from the grid even when the plan only meant to store the surplus.
+Load first with the floor at the SoC lets the sun cover the house first and stores the rest. Battery
+first, with the charge rate capped to the planned sun charge, is used only when the plan also sells
+sun that hour (or deliberately buys the house's load while storing sun). The same applies when grid
+charging hands over to the sun. Within a clock hour, hold and
 discharge only switch for at least 0.15 kWh through the battery in the rest of the hour, and floor
 changes below 2 percentage points are not written (except when the mode changes). Every value is chosen so a
 planner that stops refreshing leaves the inverter at the planned state, not charging on.

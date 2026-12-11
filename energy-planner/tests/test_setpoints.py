@@ -107,16 +107,45 @@ def test_partial_solar_storage_caps_the_charge_rate():
     sell = [1.5, 0.2, 0.2, 0.2]
     s = sp(plan_for(buy, 10, pv=[6.0, 0, 0, 0], load=1.0, sell=sell), 10)
     assert s["mode"] == "solar_charge" and s["export_hint"] == "export"
-    assert s["charge_rate_pct"] < 100
+    assert s["battery_first"] and s["charge_via"] == "battery_first" and s["charge_rate_pct"] < 100
 
 
-def test_solar_charge_has_no_grid_charge_and_full_rate():
+def test_solar_charge_stores_only_the_surplus_in_load_first():
+    # the sun covers the house and the rest goes into the battery: load first does exactly that, with
+    # the floor at the SoC now; battery first would put all the sun in the battery and buy the house
     buy = [1.0] * 3 + [3.0] * 3
     pv = [3.0, 0, 0, 0, 0, 0]
-    s = sp(plan_for(buy, 20, pv=pv, load=0.5, sell=0.1), 20)
-    assert s["mode"] == "solar_charge" and s["battery_first"] and not s["grid_charge"]
-    assert s["charge_rate_pct"] == 100
+    plan = plan_for(buy, 20, pv=pv, load=0.5, sell=0.1)
+    assert plan.grid_load[0] < 0.01
+    s = sp(plan, 20)
+    assert s["mode"] == "solar_charge" and not s["battery_first"] and not s["grid_charge"]
+    assert s["charge_via"] == "load_first" and s["min_soc_pct"] == 20
     assert s["max_soc_pct"] is not None and s["max_soc_pct"] > 20
+
+
+def test_small_sun_at_a_high_sell_price_does_not_buy_the_house_load():
+    # 10:34 on a dear day: 94 %, 1.1 kW sun, the house uses 0.6 kW, sell 1.35 kr now and 1.19 kr later
+    buy = [2.6, 2.5, 2.4, 3.5, 4.2, 4.2]
+    sell = [1.35, 1.19, 1.1, 1.8, 2.5, 2.5]
+    pv = [1.1, 1.03, 0.8, 0, 0, 0]
+    s = sp(plan_for(buy, 94, pv=pv, load=0.6, sell=sell), 94)
+    if s["mode"] == "solar_charge":
+        assert not s["battery_first"] and s["charge_via"] == "load_first"
+    assert not s["grid_charge"]
+
+
+def test_storing_sun_while_buying_the_house_keeps_battery_first_with_a_capped_rate():
+    from types import SimpleNamespace
+    z = np.zeros(3)
+    class Plan(SimpleNamespace):
+        def __len__(self):
+            return 3
+    plan = Plan(dt=np.ones(3), pv_bat=np.array([1.2, 0, 0]), grid_bat=z, bat_load=z, bat_car=None,
+                           pv_exp=z, grid_load=np.array([0.5, 0, 0]), soc_end=np.array([4.0, 4.0, 4.0]),
+                           buy=np.array([1.0, 3.0, 3.0]), sell=np.array([0.2] * 3))
+    s = sp(plan, 35)
+    assert s["mode"] == "solar_charge" and s["battery_first"] and s["charge_via"] == "battery_first"
+    assert s["charge_rate_pct"] == 15                     # 1.2 kW of a 10 kW inverter, rounded up to 5
 
 
 def test_export_hint_when_the_plan_sells_sun_now():
@@ -139,7 +168,8 @@ def test_grid_then_sun_has_two_targets_and_hands_over_to_the_sun():
     below = adjust_for_soc(s, grid - 3)
     assert below is s                                         # still charging from the grid to its target
     at = adjust_for_soc(s, grid)
-    assert at["mode"] == "solar_charge" and not at["grid_charge"] and at["battery_first"]
+    assert at["mode"] == "solar_charge" and not at["grid_charge"]
+    assert at["charge_via"] == "load_first" and not at["battery_first"]     # the sun covers the house
     assert at["max_soc_pct"] == run and at["handed_over"]
 
 

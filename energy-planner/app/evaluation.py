@@ -90,6 +90,9 @@ def evaluate(decisions: list, counters: dict, tz) -> dict:
         pred = a.get("pred") or {}
 
         planned = CATEGORY.get(a.get("mode"))
+        spa = a.get("setpoints") or {}
+        if planned == "battery_first" and spa.get("battery_first") is False:
+            planned = "load_first"                         # hold / solar charging via load first
         actual = actual_category(a.get("actual_registers"))
         if planned and actual:
             e["compare_hours"] += dt

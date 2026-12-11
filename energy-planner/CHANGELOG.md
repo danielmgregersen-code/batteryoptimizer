@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.48.0
+
+- **Solar charging no longer buys the house's load:** "Lader fra sol" was written as battery first
+  at full rate, and battery first puts all the sun in the battery before the house, so with little
+  sun the house was bought from the grid. It now runs in load first with the floor at the SoC: the
+  sun covers the house and only the surplus is stored, as the plan intended. Battery first, with the
+  charge rate capped to the planned sun charge, is used only when the plan sells sun in the same hour
+  or deliberately buys the house's load while storing sun. The hand-over from grid charging to the sun
+  follows the same rule.
+
 ## 0.47.0
 
 - **The solar shading correction follows the trees within days:** an hour with at least 2 clear days
