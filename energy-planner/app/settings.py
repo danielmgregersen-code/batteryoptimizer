@@ -131,6 +131,7 @@ DEFAULTS = {
     "charger_plug_and_charge": False,
     "car_pnc_test": False,              # one-off test: after the night's charge, plug and charge and a start from the car
     "charger_auth_mode_entity": "select.garage_growatt_thor_ev_charger_authorization_mode",   # the THOR's authorization mode
+    "car_control_via": "thor",          # thor: pause = stop on the THOR, resume = new session via the auth mode; car: via the car
     "charger_restart_with_pnc": True,   # THOR ended the session ("idle") and a charge is planned: start it in plug and charge   # the THOR is in plug and charge: "idle" = cable in, restart via the car
     "car_soc_time_entity": "sensor.ioniq_9_last_updated_at",
     "car_pause_gap_hours": 2,

@@ -16,9 +16,34 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
 | Helper | When on |
 | --- | --- |
 | `input_boolean.energy_planner_produktion` | Every planning cycle (5 min and at each hour) the add-on writes the house-battery registers: battery first (the all-day slot, Enabled/Disabled), charge from grid, max SoC, load-first min SoC and charge rate, and with `export_control` the export limit (0 % when the current hour's sell price is below `export_min_price`, 0.00 kr; otherwise 100 %). While the plan charges the car on sun in the hour (car connected and below its limit), export stays open down to `export_car_min_price` (−0.10 kr), so the car controller sees the real surplus instead of panels throttled to the house load. Remove the export limit from Node-RED when switching over. Only values that differ are written; there is no rate limit. Time slots are never written. |
-| `input_boolean.energy_planner_bil_produktion` | Every car cycle (2 min) the add-on carries out the car controller's calls: charger current, the start button and `kia_uvo.start_charge` / `stop_charge` (needs `car_device_id`). The same Kia call is not repeated within 10 minutes while the charger status is unchanged (Kia's cloud quota). |
+| `input_boolean.energy_planner_bil_produktion` | Every car cycle (2 min) the add-on carries out the car controller's calls. With `car_control_via: thor` (default) through the THOR alone: charger current, the start and stop buttons and the authorization mode (see "Charging through the THOR" below). With `car_control_via: car`: charger current, the start button and `kia_uvo.start_charge` / `stop_charge` (needs `car_device_id`). The same Kia call is not repeated within 10 minutes while the charger status is unchanged (Kia's cloud quota). |
 
-- **The car is paused with its charging switch** (`car_charge_switch_entity`,
+- **Charging through the THOR** (`car_control_via: thor`, the default; `charger_auth_mode_entity` =
+  `select.garage_growatt_thor_ev_charger_authorization_mode`): the car is started, paused and
+  resumed on the THOR alone, without Kia's cloud.
+
+  | Step | THOR |
+  | --- | --- |
+  | start (`preparing`) | start button |
+  | pause (`charging`) | stop button: the session ends (`idle`, cable in) |
+  | resume after a pause in HA control | switch to plug and charge: the car starts by itself |
+  | pause in plug and charge | stop button, then straight back to HA control (`preparing`) |
+  | resume from `preparing` | start button |
+  | the car paused itself (`suspended_ev`/`evse`) and the plan charges | stop button, then resume as above |
+  | nothing to charge while in plug and charge, or the cable pulled | back to HA control |
+
+  So after every pause the THOR is in HA control, and when all charging is done it is in
+  `home_assistant_rfid`. The minimum charge time (`car_min_charge_s`) and the cooldown after a pause
+  (`car_cooldown_s`, not when the car is below its minimum) still apply, so the charger is not
+  restarted every few minutes on the sun. A restart that is not charging within 3 minutes counts as
+  failed: in plug and charge it then switches back to HA control (with `car_device_id` or the car's
+  switch set, one `kia_uvo.start_charge` is tried after 60 s on the way). After 3 failed restarts in
+  6 hours it stops trying and warns "tag stikket ud og ind igen" until the cable is pulled. Each
+  step is in the diagnosis trace ("THOR"), and the step in progress is kept in
+  `/data/car_thor.json` over restarts. The car's own control below, plug-and-charge restarts and the
+  tests are only used with `car_control_via: car`; without the auth mode select it falls back to
+  the car.
+- **With `car_control_via: car` the car is paused with its charging switch** (`car_charge_switch_entity`,
   `switch.ioniq_9_ev_charging`, turned off) and resumed with `kia_uvo.start_charge`.
   `kia_uvo.stop_charge` makes the IONIQ end the charging session: the THOR registers an unplug 3
   minutes later and cannot start again without re-plugging. The switch only pauses (the THOR stays
@@ -84,7 +109,7 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   facts such as `car_battery_kwh`). "Nulstil bil-indstillinger" sets those back to their defaults
   through Supervisor (`hassio_api`; `POST /addons/self/options` with the whole object, the rest
   unchanged) and restarts the add-on. `GET api/options/changed`, `POST api/options/reset_car`.
-- **A new session through plug and charge after "idle"** (`charger_restart_with_pnc`, on;
+- **A new session through plug and charge after "idle"** (`car_control_via: car` only; `charger_restart_with_pnc`, on;
   `charger_auth_mode_entity` = `select.garage_growatt_thor_ev_charger_authorization_mode`): the THOR
   ends the session about 3 minutes after a pause once the car has charged a while, after which it
   cannot be started again. Switching its authorization mode restarts it (about 4 s "unavailable")
@@ -244,7 +269,8 @@ Replaces the HA automation *"Solcelle- & Prisstyret ladning: IONIQ 9"* in two la
   `{"pct": 20}` or `{"target": 80}`, `DELETE api/car/extra`.
 
 **The controller** (every `car_interval_seconds`) keeps the automation's mechanics: amps 6-16,
-start button from `preparing`, `kia_uvo.start_charge` / `stop_charge` to resume/pause with
+start button from `preparing`, pause/resume (through the THOR, or with `car_control_via: car`
+`kia_uvo.start_charge` / `stop_charge`) with
 `car_min_charge_s` and `car_cooldown_s`, solar-surplus following with `car_start_surplus_w`,
 `car_stop_surplus_w`/`car_buffer_soc` and the house-battery reservation below
 `car_house_priority_soc`. What to do comes from the plan for the current hour:

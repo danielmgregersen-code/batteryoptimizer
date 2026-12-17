@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.50.0
+
+- **The car is controlled through the THOR alone** (`car_control_via: thor`, the default): pause =
+  the THOR's stop button (the session ends), resume = a new session through the authorization mode.
+  From HA control it switches to plug and charge and the car starts by itself; a pause in plug and
+  charge is followed straight away by a switch back to HA control ("preparing"), where the start
+  button resumes. So the THOR is in HA control after every pause and when all charging is done, also
+  when the cable is pulled. No Kia cloud calls in normal use (one start from the car is tried only
+  if plug and charge does not start). A restart that does not charge within 3 minutes counts as
+  failed; after 3 in 6 hours it stops and asks for a re-plug. `car_control_via: car` keeps the old
+  control through the car.
+
 ## 0.49.0
 
 - **Sells the sun now when later sun fills the battery:** while charging from the sun, the hour is

@@ -159,6 +159,13 @@ class Planner:
             for k in ("phase_at", "resume_at"):
                 if self._pr.get(k):
                     self._pr[k] = datetime.fromisoformat(self._pr[k])
+        self.thor_path = os.path.join(os.path.dirname(log_path) or ".", "car_thor.json")
+        _th = pvd.load_json(self.thor_path, {})
+        self._th = _th.get("active")      # THOR control: a stop or a restart through the auth mode in progress
+        self._th_fails = _th.get("fails") or []
+        self._th_warning = _th.get("warning")
+        if self._th and self._th.get("phase_at"):
+            self._th["phase_at"] = datetime.fromisoformat(self._th["phase_at"])
         self.pnc_tests_path = os.path.join(os.path.dirname(log_path) or ".", "car_pnc_tests.json")
         _pnc = pvd.load_json(self.pnc_tests_path, {"done": False, "tests": [], "active": None})
         self._pnc_store = {"done": bool(_pnc.get("done")), "tests": _pnc.get("tests") or []}
@@ -517,7 +524,8 @@ class Planner:
     def _charger_status(opts: dict, raw):
         """With the THOR in plug and charge, "idle" (it ended the session) means the cable is still in and
         a start from the car opens a new session: treated as a pause by the car ("suspended_ev")."""
-        restartable = opts.get("charger_plug_and_charge") or opts.get("charger_restart_with_pnc")
+        restartable = (opts.get("charger_plug_and_charge") or opts.get("charger_restart_with_pnc")
+                       or opts.get("car_control_via", "thor") == "thor")
         return "suspended_ev" if raw == "idle" and restartable else raw
 
     def _with_learned(self, opts: dict) -> dict:
@@ -1624,8 +1632,9 @@ class Planner:
         self._car_prod_prev = car_production
         status, prev = live.get("status"), self._car_status_prev
         self._car_status_prev = status
+        thor_mode = opts.get("car_control_via", "thor") == "thor"
         if (prev in ("charging", "suspended_ev", "suspended_evse") and status in ("finishing", "idle", "available")
-                and not self._thor_stopped and self._car_planned_ahead(snap, now) >= 0.5):
+                and not thor_mode and not self._thor_stopped and self._car_planned_ahead(snap, now) >= 0.5):
             self._session_ended_at = now
             log.warning("car: the charger ended the session on its own (%s -> %s) while the plan has more for the "
                         "car; nothing was sent from here", prev, status)
@@ -1646,8 +1655,11 @@ class Planner:
         raw = live.get("status_raw")
         if not opts.get("car_pnc_test") and (self._pnc or self._pnc_store["done"]):
             self._pnc_off(opts, now)                 # switched off: the THOR's mode back, re-armed for next time
-        pr_on = bool(car_production and opts.get("charger_restart_with_pnc"))
-        if pr_on and (self._pr or raw == "idle"):
+        pr_on = bool(car_production and opts.get("charger_restart_with_pnc")) and not thor_mode
+        if car_production and thor_mode:
+            d["executed"], d["warning"] = self._thor_cycle(d, opts, raw, live, snap, now)
+            handled = True
+        elif pr_on and (self._pr or raw == "idle"):
             handled = self._pr_cycle(d, opts, raw, live, snap, now)
         else:
             handled = False
@@ -1673,7 +1685,9 @@ class Planner:
         else:
             self._refresh = None
         extra_warn = []
-        if self._pr_warning:
+        if self._th_warning and thor_mode:
+            extra_warn.append(self._th_warning)
+        if self._pr_warning and not thor_mode:
             extra_warn.append(self._pr_warning)
         if self._session_ended_at:
             extra_warn.append(f"Laderen afsluttede sessionen selv kl. {self._session_ended_at.astimezone(self.tz):%H:%M}, "
@@ -1687,7 +1701,7 @@ class Planner:
             d["warning"] = " ".join([w for w in [d.get("warning")] + extra_warn if w])
         with self._lock:
             self.car_latest = d
-        d["reason_da"] = reason_da(d["reason"])
+        d["reason_da"] = reason_da(d["reason"]) + (f" · laderen: {d['thor_step']}" if d.get("thor_step") else "")
         car_items = [it for it in (snap or {}).get("upcoming", []) if it["kind"] == "car"]
         car_info = (snap or {}).get("car") or {}
         nxt = car_items[0] if car_items else None
@@ -1734,11 +1748,198 @@ class Planner:
     # ---- test: a short charge right after a pause, so the THOR keeps the session (0.38.0) -----------
     def car_fast(self) -> bool:
         """The car loop runs every few seconds while a test steps or watches closely."""
+        if self._th:
+            return True
         if self._pr and self._pr["phase"] != "active":
             return True
         if self._pnc and self._pnc["phase"] not in ("armed", "wait_unplug"):
             return True
         return self._refresh is not None and self._refresh["phase"] != "watch"
+
+    # ---- THOR control: pause = stop on the THOR, resume = a new session through the auth mode (0.50.0) --
+    THOR_START_S = 180        # a restart that is not charging by then has failed
+    THOR_STEP_S = 90          # a stop / a switch back to HA that has not settled by then is left
+    THOR_MAX_FAILS = 3        # failed restarts within 6 h before giving up until the cable is re-plugged
+
+    def _th_save(self):
+        act = None
+        if self._th:
+            act = {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in self._th.items()}
+        pvd.save_json(self.thor_path, {"active": act, "fails": self._th_fails[-10:], "warning": self._th_warning})
+
+    def _th_log(self, now: datetime, text: str):
+        self.trace.event(now.astimezone(self.tz), "THOR", text)
+        log.info("car THOR: %s", text)
+
+    def _th_phase(self, phase, now: datetime, **kw):
+        self._th = None if phase is None else {**(self._th or {}), "phase": phase, "phase_at": now, **kw}
+        self._th_save()
+
+    def _th_fail(self, now: datetime, text: str):
+        self._th_fails = (self._th_fails + [now.isoformat()])[-10:]
+        self._th_warning = text
+        self._th_log(now, text)
+
+    def _th_recent_fails(self, now: datetime) -> int:
+        return len([t for t in self._th_fails if now - datetime.fromisoformat(t) < timedelta(hours=6)])
+
+    def _thor_cycle(self, d: dict, opts: dict, raw, live: dict, snap: dict, now: datetime):
+        """The car's charging through the THOR alone (car_control_via = thor):
+
+          start (preparing)          the THOR's start button
+          pause (charging)           the THOR's stop button: the session ends ("idle", cable in)
+          resume after a pause       a new session through the auth mode: in HA control switch to plug and
+                                     charge (the car starts by itself); in plug and charge switch to HA
+                                     control ("preparing") and press start
+          the car paused itself      stop on the THOR, then resume as above
+          nothing more to charge     back in HA control (home_assistant_rfid), also when the cable is pulled
+
+        A restart that does not charge within THOR_START_S counts as failed (a start from the car is tried
+        once on the way when the car is configured); after THOR_MAX_FAILS in 6 h it waits for a re-plug.
+        -> (executed calls, warning)."""
+        sel = self._auth_select(opts)
+        if sel is None:
+            ex, warn = self._car_production_step(d, opts, live, snap, now)
+            return ex, ((warn + " ") if warn else "") + ("Laderens auth mode (charger_auth_mode_entity) findes ikke: "
+                                                         "styrer gennem bilen.")
+        ent, options, cur = sel
+        ha_opt = next((o for o in options if "home" in o.lower()), "home_assistant_rfid")
+        pnc_opt = next((o for o in options if "plug" in o.lower()), "plug_and_charge")
+        in_pnc = "plug" in str(cur).lower()
+        want = d["action"] == "charge"
+        wants_start = any(c["service"] == "kia_uvo.start_charge" for c in d["calls"])
+        wants_stop = any(c["service"] == "kia_uvo.stop_charge" for c in d["calls"])
+        executed = []
+        amps = [c for c in d["calls"] if c["service"] == "number.set_value"]
+
+        def press(button):
+            return self._execute_car_calls([{"service": "button.press", "entity_id": opts[button]}], opts, raw, now)
+
+        def select(option):
+            ok = self._set_mode(opts, ent, option, now)
+            executed.append({"service": "select.select_option", "value": option, "status": "ok" if ok else "error"})
+            return ok
+
+        def hold(reason):
+            d["calls"] = []
+            d["thor_step"] = reason
+            return executed, None
+
+        def resume(reason):
+            if self._th_recent_fails(now) >= self.THOR_MAX_FAILS:
+                self._th_warning = (f"Laderen kunne ikke starte igen {self.THOR_MAX_FAILS} gange – tag stikket ud "
+                                    "og ind igen.")
+                return hold("opgivet efter flere mislykkede genstarter")
+            executed.extend(self._execute_car_calls(amps, opts, raw, now))
+            self._start_sent_at = now
+            if in_pnc:
+                self._th_log(now, f"{reason}: Plug and Charge -> HA-styring, derefter start på laderen")
+                select(ha_opt)
+                self._th_phase("ha_start", now, start_sent=False, kia_sent=False)
+            else:
+                self._th_log(now, f"{reason}: HA-styring -> Plug and Charge, bilen starter selv")
+                select(pnc_opt)
+                self._th_phase("pnc_start", now, kia_sent=False)
+            return hold("genstarter via auth mode")
+
+        if raw == "available":                            # the cable is out: HA control for the next plug-in
+            if in_pnc:
+                select(ha_opt)
+                self._th_log(now, "stikket taget ud: tilbage til HA-styring")
+            if self._th or self._th_fails or self._th_warning:
+                self._th_fails, self._th_warning = [], None
+                self._th_phase(None, now)
+            return executed, None
+        if raw not in carmod.CONNECTED + ("idle",):
+            return executed, None                         # unknown / unavailable: wait
+
+        t = self._th
+        since = (now - t["phase_at"]).total_seconds() if t else 0.0
+        if t and t["phase"] == "pnc_start":
+            if raw == "charging":
+                self._th_log(now, f"lader igen ({int(since)} s efter skiftet til Plug and Charge)")
+                self._th_warning = None
+                self._th_phase(None, now)
+                return executed, None
+            if (since >= 60 and not t.get("kia_sent") and raw in ("preparing", "suspended_ev", "suspended_evse")
+                    and (opts.get("car_device_id") or opts.get("car_charge_switch_entity"))):
+                executed.extend(self._execute_car_calls([{"service": "kia_uvo.start_charge", "force": True}], opts, raw, now))
+                self._th_log(now, "bilen startede ikke selv: start fra bilen (kia_uvo.start_charge)")
+                self._th_phase("pnc_start", t["phase_at"], kia_sent=True)
+            elif since >= self.THOR_START_S:
+                self._th_fail(now, "Laderen startede ikke i Plug and Charge – tilbage til HA-styring.")
+                select(ha_opt)
+                self._th_phase(None, now)
+                return executed, self._th_warning
+            return hold("venter på at bilen starter (Plug and Charge)")
+        if t and t["phase"] == "ha_start":
+            if raw == "charging":
+                self._th_log(now, f"lader igen ({int(since)} s efter skiftet til HA-styring)")
+                self._th_warning = None
+                self._th_phase(None, now)
+                return executed, None
+            if raw == "preparing" and not t.get("start_sent"):
+                executed.extend(press("charger_start_button"))
+                self._start_sent_at = now
+                self._th_phase("ha_start", t["phase_at"], start_sent=True)
+            elif since >= self.THOR_START_S:
+                self._th_fail(now, f"Laderen startede ikke efter skiftet til HA-styring (status {raw}).")
+                self._th_phase(None, now)
+                return executed, self._th_warning
+            return hold("venter på preparing og start på laderen")
+        if t and t["phase"] == "stopping":
+            if raw in ("idle", "finishing", "preparing") or since >= self.THOR_STEP_S:
+                if t.get("resume") and want and raw in ("idle", "finishing"):
+                    self._th_phase(None, now)
+                    in_pnc = "plug" in str((self._auth_select(opts) or (None, None, cur))[2]).lower()
+                    return resume("bilen havde selv pauset")
+                if in_pnc:
+                    select(ha_opt)
+                    self._th_log(now, "sessionen er stoppet: Plug and Charge -> HA-styring")
+                    self._th_phase("to_ha", now)
+                    return hold("skifter til HA-styring")
+                self._th_phase(None, now)
+                return executed, None
+            return hold("venter på at laderen stopper")
+        if t and t["phase"] == "to_ha":
+            if raw == "preparing" or since >= self.THOR_STEP_S:
+                self._th_phase(None, now)
+                return executed, None
+            return hold("skifter til HA-styring")
+
+        # no step in progress
+        if raw == "charging":
+            executed.extend(self._execute_car_calls(amps, opts, raw, now))
+            if wants_stop:
+                executed.extend(press("charger_stop_button"))
+                self._th_log(now, f"pause: stop på laderen ({d['reason']})")
+                self._th_phase("stopping", now, resume=False)
+                return hold("pause med stop på laderen")
+            return executed, None
+        if raw == "preparing":
+            if want:
+                calls = [c for c in d["calls"] if not c["service"].startswith("kia_uvo.")]
+                executed.extend(self._execute_car_calls(calls, opts, raw, now))
+            elif in_pnc:
+                select(ha_opt)
+                self._th_log(now, "intet at lade: Plug and Charge -> HA-styring")
+                self._th_phase("to_ha", now)
+            return executed, None
+        if raw == "idle":
+            if want and wants_start:
+                return resume("planen vil lade")
+            if not want and in_pnc:
+                select(ha_opt)
+                self._th_log(now, "intet at lade: Plug and Charge -> HA-styring")
+                self._th_phase("to_ha", now)
+                return hold("skifter til HA-styring")
+            return executed, None
+        if raw in ("suspended_ev", "suspended_evse") and want and wants_start:
+            executed.extend(press("charger_stop_button"))
+            self._th_log(now, f"bilen har selv pauset ({raw}): stop på laderen og ny session")
+            self._th_phase("stopping", now, resume=True)
+            return hold("stopper den pausede session")
+        return executed, None
 
     # ---- a new session through plug and charge after the THOR ended one (0.41.0) --------------------
     def _pr_save(self):

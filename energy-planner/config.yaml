@@ -1,6 +1,6 @@
 name: "Energy Planner"
 description: "Hour-by-hour planning and control of a Growatt hybrid inverter, home battery and EV charging."
-version: "0.49.0"
+version: "0.50.0"
 slug: "energy_planner"
 init: false
 arch:
@@ -116,6 +116,7 @@ options:
   charger_plug_and_charge: false
   car_pnc_test: false
   charger_auth_mode_entity: "select.garage_growatt_thor_ev_charger_authorization_mode"
+  car_control_via: thor
   charger_restart_with_pnc: true
   car_soc_time_entity: "sensor.ioniq_9_last_updated_at"
   car_pause_gap_hours: 2
@@ -263,6 +264,7 @@ schema:
   charger_plug_and_charge: bool
   car_pnc_test: bool
   charger_auth_mode_entity: str?
+  car_control_via: list(thor|car)
   charger_restart_with_pnc: bool
   car_soc_time_entity: str?
   car_pause_gap_hours: float(0,6)
