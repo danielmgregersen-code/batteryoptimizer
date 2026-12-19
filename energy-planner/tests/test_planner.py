@@ -543,6 +543,7 @@ def test_switching_the_car_helper_off_and_on_clears_the_kia_block(tmp_path):
     ha.texts[DEFAULTS["car_production_switch_entity"]] = "off"
     p.car_cycle(NIGHT + timedelta(minutes=32))
     ha.texts[DEFAULTS["car_production_switch_entity"]] = "on"
+    p.run_once(NIGHT + timedelta(minutes=34))                 # 21:04: this hour's plan (no stop on the last hour's)
     p.car_cycle(NIGHT + timedelta(minutes=34))
     assert ha.kia == ["stop_charge", "stop_charge"]
 
@@ -2208,3 +2209,62 @@ def test_thor_stops_a_session_the_car_paused_and_starts_a_new_one(tmp_path):
 
 def test_thor_is_the_default_control(tmp_path):
     assert DEFAULTS["car_control_via"] == "thor"
+
+
+# ---- high targets: a buffer hour, catch-up without cooldown, "Lad nu" (0.51.0) ----------------------
+def _car_rows(snap):
+    return {r["t"][11:16]: r for r in snap["plan"]}
+
+
+def test_a_high_target_is_planned_an_hour_before_the_deadline(tmp_path):
+    ha = car_ha()
+    ha.numbers[DEFAULTS["car_soc_entity"]] = 60.0
+    p = Planner(ha, tz=TZ, log_path=str(tmp_path / "d.jsonl"), car_log_path=str(tmp_path / "c.jsonl"))
+    now = datetime(2026, 11, 14, 19, 30, tzinfo=UTC)
+    p.set_car_extra("target", 100, now)
+    rows = _car_rows(p.run_once(now))
+    assert rows["04:00"]["car_soc"] >= 99.5                   # reached by 05:00, the hour to 06:00 left over
+    p.set_car_extra("target", 80, now)                        # below car_high_target_pct: no buffer needed
+    rows = _car_rows(p.run_once(now))
+    assert rows["05:00"]["car_soc"] == pytest.approx(80.0, abs=0.5)
+
+
+def test_a_charge_is_not_stopped_on_the_previous_hours_plan(tmp_path):
+    ha, st = _thor_only_ha(soc=45.0, status="charging")
+    p = planner_for(ha, tmp_path, car_control_via="thor")
+    p.run_once(NIGHT - timedelta(minutes=5))                  # 20:25: the 20:00 plan, no car (dear)
+    p.replan_event.clear()
+    d = p.car_cycle(NIGHT.replace(minute=0) + timedelta(hours=1, seconds=31))   # 21:00:31, no new plan yet
+    assert d["action"] == "charge" and "Venter på timens nye plan" in d["reason_da"]
+    assert not _presses(ha, "charger_stop_button") and p.replan_event.is_set()
+
+
+def test_a_missed_target_restarts_through_the_thor_without_the_cooldown(tmp_path):
+    ha, st = _thor_only_ha(soc=95.5, status="idle")
+    ha.last_changed = "2026-11-15T05:00:29+00:00"            # the THOR ended the session 30 s ago
+    p = planner_for(ha, tmp_path, car_control_via="thor")
+    p.set_car_extra("target", 100, datetime(2026, 11, 14, 19, 30, tzinfo=UTC))
+    at = datetime(2026, 11, 15, 5, 1, tzinfo=UTC)            # 06:01 local: the deadline has passed
+    snap = p.run_once(at)
+    assert snap["car"]["overdue"]["target_pct"] == 100
+    d = p.car_cycle(at)
+    assert d["action"] == "charge" and ha.mode == "plug_and_charge" and ha.texts[st] == "charging"
+
+
+def test_charge_now_charges_at_once_whatever_the_price_and_can_be_stopped(tmp_path):
+    ha, st = _thor_only_ha(soc=60.0, status="preparing")
+    p = planner_for(ha, tmp_path, car_control_via="thor")
+    o = p.car_charge_now(90, NIGHT)                           # 20:30, a dear hour
+    assert o["target_pct"] == 90 and o["now"] and p.replan_event.is_set()
+    snap = p.run_once(NIGHT)
+    assert snap["car"]["overdue"]["label"] == "Lad nu til 90 %"
+    assert snap["plan"][0]["car_grid"] + snap["plan"][0]["car_bat"] > 1.0
+    d = p.car_cycle(NIGHT)
+    assert d["action"] == "charge" and ha.texts[st] == "charging"
+    p.cancel_charge_now()
+    assert not p.run_once(NIGHT + timedelta(minutes=5))["car"].get("overdue")
+    with pytest.raises(ValueError):
+        p.car_charge_now(50, NIGHT)                           # already above it
+    ha.texts[st] = "available"
+    with pytest.raises(ValueError):
+        p.car_charge_now(90, NIGHT)                           # not connected

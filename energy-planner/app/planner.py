@@ -1118,6 +1118,38 @@ class Planner:
         log.info("extra car charge ordered: %s -> %.0f %% by %s", label, target, self._car_extra["until"])
         return self._car_extra
 
+    def car_charge_now(self, target: float = None, now: datetime = None) -> dict:
+        """ "Lad nu": charge at once at full power, whatever the price, until the car reports the target SoC
+        (default: the extra order's target, else the daily limit), the cable is pulled or 12 h have passed.
+        The same catch-up as a missed departure or extra charge."""
+        opts = self.options_fn()
+        now = (now or datetime.now(UTC)).astimezone(UTC)
+        if not opts.get("car_enabled"):
+            raise ValueError("bilen er ikke slået til")
+        if target is None:
+            target = (self._car_extra or {}).get("target_pct") or opts["car_max_soc_pct"]
+        target = float(target)
+        if not 1 <= target <= 100:
+            raise ValueError("målet skal være mellem 1 og 100 %")
+        status = self._charger_status(opts, self.ha.text(opts["charger_status_entity"]))
+        if status not in carmod.CONNECTED:
+            raise ValueError("bilen er ikke tilsluttet")
+        soc_est = self.car_soc_now(opts, now)
+        if self._reached(target, soc_est):
+            raise ValueError(f"bilen er allerede på {soc_est.get('soc') or 0:.0f} %")
+        key = f"now:{now.isoformat(timespec='seconds')}"
+        self._overdue = {"key": key, "target_pct": round(target, 1), "label": f"Lad nu til {target:.0f} %",
+                         "since": now.isoformat(), "soc_at_miss": soc_est.get("soc"), "now": True}
+        log.info("car: charge now to %.0f %%", target)
+        self.replan_event.set()
+        return self._overdue
+
+    def cancel_charge_now(self):
+        if self._overdue:
+            self._overdue_done.add(self._overdue["key"])
+            log.info("car: catch-up / charge now cancelled (%s)", self._overdue.get("label"))
+        self._overdue = None
+
     def clear_car_extra(self):
         if self._car_extra:
             log.info("extra car charge cancelled")
@@ -1620,7 +1652,16 @@ class Planner:
         if row:
             row_t = datetime.fromisoformat(row["t"])
             ahead = [r for r in (snap or {}).get("plan", []) if "car_grid" in r and datetime.fromisoformat(r["t"]) > row_t]
+        live["catch_up"] = bool(snap_car.get("overdue"))           # a missed target or "Lad nu": no cooldown
         d = carmod.decide(live, row, opts, ahead=ahead)
+        hour0 = now.astimezone(self.tz).replace(minute=0, second=0, microsecond=0)
+        if (d["action"] == "pause" and live["status"] == "charging" and (snap or {}).get("updated")
+                and datetime.fromisoformat(snap["updated"]) < hour0):
+            # The plan is from the previous hour (the new one is being made): do not stop a charge on it. At
+            # a deadline the target may have been missed, and the new plan catches it up.
+            d["calls"] = [c for c in d["calls"] if c["service"] != "kia_uvo.stop_charge"]
+            d.update(action="charge", reason="waiting for this hour's plan")
+            self.replan_event.set()
         d["soc_estimate"] = soc_est
         car_production = writer.switch_on(self.ha, opts.get("car_production_switch_entity"))
         d.update({"updated": now.astimezone(self.tz).isoformat(timespec="seconds"), "production": car_production,

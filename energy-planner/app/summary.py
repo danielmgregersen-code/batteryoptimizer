@@ -168,6 +168,7 @@ _REASONS = [
      lambda m: f"Kort hul, sparer kun {num(float(m[1]), 2)} kr/kWh: fortsætter på {m[2]} A"),
     (r"^no plan, below minimum SoC$", lambda m: "Ingen plan – under minimum, lader fuldt"),
     (r"^waiting for a plan with the car$", lambda m: "Venter på en plan med bilen"),
+    (r"^waiting for this hour's plan$", lambda m: "Venter på timens nye plan (stopper ikke imens)"),
     (r"^plug and charge: (.+)$", lambda m: "Plug and Charge: " + {
         "skifter til Plug and Charge": "skifter laderen til Plug and Charge", "starter en ny session": "starter en ny session",
         "stopper på laderen og skifter tilbage": "stopper på laderen og skifter tilbage til HA-styring",

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.51.0
+
+- **High targets get a buffer hour:** a car target of 95 % or more (extra charge, departure, the
+  100 % charge) is planned to be reached an hour before its deadline (`car_high_target_pct`,
+  `car_high_target_buffer_h`), so the last hour is there to catch up. Last night a 100 % target
+  reached 95.5 % at 06:00.
+- **A missed target is caught up at once:** the catch-up after a deadline no longer waits for the
+  30-minute cooldown after the THOR ended the session, nor for the minimum session size.
+- **No stop on the previous hour's plan:** a charge is not stopped by a car cycle that runs right after
+  the hour changes, before the new plan is made; the new plan is requested at once.
+- **"Lad nu"** on the extra-charge card: charge at once at full power to the target SoC, whatever
+  the price, until the car reports it (`POST/DELETE api/car/charge_now`).
+
 ## 0.50.0
 
 - **The car is controlled through the THOR alone** (`car_control_via: thor`, the default): pause =

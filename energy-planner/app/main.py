@@ -305,6 +305,22 @@ async def cancel_car_extra():
     return {"order": None, **(await _replan())}
 
 
+@app.post("/api/car/charge_now")
+async def car_charge_now(body: dict = None):
+    """ "Lad nu": charge at once until the target SoC ({"target": 100}; default the extra order's target)."""
+    try:
+        o = await asyncio.to_thread(planner.car_charge_now, (body or {}).get("target"))
+    except (TypeError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"charge_now": o, **(await _replan())}
+
+
+@app.delete("/api/car/charge_now")
+async def cancel_car_charge_now():
+    planner.cancel_charge_now()
+    return {"charge_now": None, **(await _replan())}
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:

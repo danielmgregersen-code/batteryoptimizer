@@ -1,6 +1,6 @@
 name: "Energy Planner"
 description: "Hour-by-hour planning and control of a Growatt hybrid inverter, home battery and EV charging."
-version: "0.50.0"
+version: "0.51.0"
 slug: "energy_planner"
 init: false
 arch:
@@ -122,6 +122,8 @@ options:
   car_pause_gap_hours: 2
   car_min_session_kwh: 2.0
   car_full_power: true
+  car_high_target_pct: 95
+  car_high_target_buffer_h: 1
   car_one_session: true
   car_one_session_max_dkk: 5.0
   car_pause_min_saving_dkk: 0.20
@@ -270,6 +272,8 @@ schema:
   car_pause_gap_hours: float(0,6)
   car_min_session_kwh: float(0,20)
   car_full_power: bool
+  car_high_target_pct: int(50,100)
+  car_high_target_buffer_h: int(0,6)
   car_one_session: bool
   car_one_session_max_dkk: float(0,100)
   car_pause_min_saving_dkk: float(0,2)

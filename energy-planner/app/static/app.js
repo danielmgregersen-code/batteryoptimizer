@@ -1284,6 +1284,18 @@
     await loadPlan();
   }
 
+  // "Lad nu": charge at once until the target SoC, whatever the price (the same catch-up as a missed target).
+  async function chargeNow(target) {
+    try {
+      const r = await getJSON('api/car/charge_now', target !== undefined
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(target ? { target } : {}) }
+        : { method: 'DELETE' });
+      toast(target !== undefined ? `Lader nu til ${fmt(r.charge_now.target_pct, 0)} %` : 'Lad nu stoppet');
+      if (r.error) toast('Planlægning fejlede: ' + r.error);
+    } catch (e) { toast('Lad nu: ' + e.message); }
+    await loadPlan();
+  }
+
   // Diagnosis: what changed on the charger and the car after charging stopped.
   // The house battery's capacity the plan uses: the BMS's SoH, the measured one, or the configured one.
   function healthLine(bh) {
@@ -1417,6 +1429,12 @@
       orderExtra({ target: v });
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') setTarget(); });
+    const od = ci && ci.overdue;
+    const nowTarget = () => {
+      const v = Math.round(Number(input.value));
+      if (input.value && (!v || v < 1 || v > 100)) { toast('Skriv en mål-SoC mellem 1 og 100 %'); return; }
+      chargeNow(v || null);                    // empty: the order's target, else the daily limit
+    };
     const dis = !connected && !(state.plan && state.plan.car_preview);   // unplugged: order ahead, seen in the preview
     return h('div', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', {}, 'Ekstra ladning'),
@@ -1426,8 +1444,13 @@
         h('span', { class: 'extra-sep' }),
         h('label', { class: 'extra-target' }, 'Mål-SoC', input, h('span', { class: 'hint' }, '%')),
         h('button', { type: 'button', class: 'btn', disabled: dis, onclick: setTarget }, 'Sæt mål'),
-        active ? h('button', { type: 'button', class: 'btn ghost', onclick: () => orderExtra(null) }, 'Annullér') : null),
-      h('div', { class: 'hint', style: { marginTop: '10px' } }, statusLine));
+        active ? h('button', { type: 'button', class: 'btn ghost', onclick: () => orderExtra(null) }, 'Annullér') : null,
+        h('span', { class: 'extra-sep' }),
+        od ? h('button', { type: 'button', class: 'btn ghost', onclick: () => chargeNow() }, 'Stop Lad nu')
+          : h('button', { type: 'button', class: 'btn', disabled: !connected, title: 'Lader straks med fuld effekt til mål-SoC, uanset prisen', onclick: nowTarget }, 'Lad nu')),
+      h('div', { class: 'hint', style: { marginTop: '10px' } }, statusLine),
+      od ? h('div', { class: 'hint', style: { marginTop: '6px' } },
+        `${od.label.charAt(0).toUpperCase() + od.label.slice(1)}: lader nu med fuld effekt, til bilen selv melder ${fmt(od.target_pct, 0)} %${od.now ? '' : ' (målet blev ikke nået)'}`) : null);
   }
 
   // ---------------------------------------------------------------- Car tab

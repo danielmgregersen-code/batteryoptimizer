@@ -206,16 +206,27 @@ def build_car_params(horizon, now_utc: datetime, tz, opts, status: str, soc_pct:
     need = needs(soc_pct, status == "charging", opts)
 
     targets = {}
+    hi_pct = float(opts.get("car_high_target_pct", 95))
+    buf_h = int(opts.get("car_high_target_buffer_h", 1))
+
+    def put(i, pct):
+        # A high target (>= car_high_target_pct) is planned to be reached car_high_target_buffer_h hours
+        # before its deadline: the SoC estimate between the car's reports and the losses near the top are
+        # uncertain, and the hour left over is there to catch up (the plan is made again every 5 minutes).
+        kwh = cap * float(pct) / 100.0
+        targets[i] = max(targets.get(i, 0.0), kwh)
+        if float(pct) >= hi_pct and buf_h > 0:
+            j = max(0, i - buf_h)
+            targets[j] = max(targets.get(j, 0.0), kwh)
+
     if full.get("active"):
         steps = [i for i, s in enumerate(horizon.starts) if s + timedelta(hours=1) <= deadline]
         if steps:
-            targets[steps[-1]] = cap
+            put(steps[-1], 100.0)
     if departure.get("status") == "planned":
-        i = departure["step"]
-        targets[i] = max(targets.get(i, 0.0), cap * float(departure["soc"]) / 100.0)
+        put(departure["step"], float(departure["soc"]))
     if ext.get("status") == "planned":
-        i = ext["step"]
-        targets[i] = max(targets.get(i, 0.0), cap * float(ext["target_pct"]) / 100.0)
+        put(ext["step"], float(ext["target_pct"]))
     # Minimum by the deadline: at the end of the last step that ends at or before it.
     if need["minimum"]:
         steps = [i for i, s in enumerate(horizon.starts) if s + timedelta(hours=1) <= deadline]
@@ -501,7 +512,7 @@ def decide(live: dict, plan_row, opts, ahead=None) -> dict:
     # Not worth starting the charger for a few hundred Wh: only when the session brings at least
     # car_min_session_kwh (the critical SoC and the no-plan fallback excepted).
     min_kwh = float(opts.get("car_min_session_kwh", 0) or 0)
-    if want and not charging and min_kwh > 0 and source in ("plan", "solar") and plan_row:
+    if want and not charging and min_kwh > 0 and source in ("plan", "solar") and plan_row and not live.get("catch_up"):
         got = session_kwh(plan_row, ahead, sun_is_cheap, opts.get("car_pause_gap_hours", 0))
         if got < min_kwh:
             want, amps = False, None
@@ -525,7 +536,7 @@ def decide(live: dict, plan_row, opts, ahead=None) -> dict:
             out["calls"].append({"service": "button.press", "entity_id": opts["charger_start_button"]})
         elif status in SUSPENDED:
             may_start = (need["critical"] or need["minimum"] or status != "suspended_ev"
-                         or secs >= opts["car_cooldown_s"])
+                         or secs >= opts["car_cooldown_s"] or live.get("catch_up"))   # a missed target / "Lad nu"
             if may_start:
                 out["calls"].append({"service": "kia_uvo.start_charge"})
             else:

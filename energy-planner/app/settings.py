@@ -137,6 +137,8 @@ DEFAULTS = {
     "car_pause_gap_hours": 2,
     "car_min_session_kwh": 2.0,
     "car_full_power": True,
+    "car_high_target_pct": 95,          # a target at/above this is planned to be reached ...
+    "car_high_target_buffer_h": 1,      # ... this many hours before its deadline (the last hour catches up)
     "car_one_session": True,
     "car_one_session_max_dkk": 5.0,
     "car_pause_min_saving_dkk": 0.20,

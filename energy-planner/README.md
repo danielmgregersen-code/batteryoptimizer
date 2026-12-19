@@ -74,7 +74,20 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   whatever the price, until the car reports the target (100 % on its own report of ≥ 99 %), the cable
   is pulled, or 12 hours have passed. Shown as "Afgangen kl. 07:00 blev ikke nået (96 % af 100 %) –
   lader videre til 100 %". The automatic 100 % charge at rock-bottom prices is never forced and is
-  not caught up.
+  not caught up. The catch-up starts at once: no cooldown after the THOR ended the session and no
+  minimum session size.
+- **A buffer hour for high targets:** a target at or above `car_high_target_pct` (95 %) - an extra
+  charge, a departure or the 100 % charge - is planned to be reached `car_high_target_buffer_h` (1)
+  hour before its deadline. The SoC estimate between the car's reports and the losses near the top
+  are uncertain, so the last hour is left to catch up (the plan is made again every 5 minutes).
+- **No stop on the previous hour's plan:** right after the hour changes, the car controller may run
+  before the new plan is made. A charge is then not stopped on the old plan ("Venter på timens nye
+  plan"); the new plan is requested at once. At a deadline this is what lets a missed target be
+  caught up without a stop and a restart.
+- **"Lad nu"** (Bil tab, the extra-charge card): charges at once at full power, whatever the price,
+  until the car reports the target SoC in the field (empty: the extra order's target, else the daily
+  limit), the cable is pulled or 12 hours have passed. The same catch-up as a missed target; "Stop Lad
+  nu" ends it. API: `POST api/car/charge_now` with `{"target": 100}`, `DELETE api/car/charge_now`.
 - **100 % only when the car says so:** the SoC estimate between reports stops at 99 % until the car
   itself reports 99 % or more. So a charge to 100 % is not stopped early because the losses were higher
   than assumed. Last night it stopped at 96 %.
