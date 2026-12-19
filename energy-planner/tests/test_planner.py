@@ -2120,6 +2120,7 @@ def test_thor_pauses_with_the_stop_button_not_the_car(tmp_path):
     d = p.car_cycle(NIGHT)
     assert d["action"] == "pause" and _presses(ha, "charger_stop_button") and ha.kia == []
     assert p._th["phase"] == "stopping" and p.car_fast()
+    assert p._car_stop_sent[1] == "THOR'ens stopknap"          # the diagnosis trace names the add-on as the cause
     p.car_cycle(NIGHT + timedelta(seconds=10))                 # idle, still in HA control: done
     assert p._th is None and ha.mode == "home_assistant_rfid" and ha.texts[st] == "idle"
     assert d["warning"] is None or "Laderen afsluttede sessionen selv" not in d["warning"]

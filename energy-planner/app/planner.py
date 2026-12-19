@@ -2479,6 +2479,9 @@ class Planner:
                     if svc == "number.set_value":
                         self.ha.call_service("number", "set_value", {"entity_id": c["entity_id"], "value": c["value"]})
                     elif svc == "button.press":
+                        if c["entity_id"] == opts.get("charger_stop_button"):
+                            # set before the call, as for the car's pause: the trace names the add-on as the cause
+                            self._car_stop_sent = (now.astimezone(UTC), "THOR'ens stopknap")
                         self.ha.call_service("button", "press", {"entity_id": c["entity_id"]})
                     elif svc.startswith("kia_uvo."):
                         device = opts.get("car_device_id")

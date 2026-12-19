@@ -82,7 +82,8 @@ Create two helpers (Settings → Devices & services → Helpers → Toggle):
   are uncertain, so the last hour is left to catch up (the plan is made again every 5 minutes).
 - **No stop on the previous hour's plan:** right after the hour changes, the car controller may run
   before the new plan is made. A charge is then not stopped on the old plan ("Venter på timens nye
-  plan"); the new plan is requested at once. At a deadline this is what lets a missed target be
+  plan"); the new plan is requested at once. (A pause on the THOR shows in the diagnosis trace as
+  "add-on'en: pause via THOR'ens stopknap".) At a deadline this is what lets a missed target be
   caught up without a stop and a restart.
 - **"Lad nu"** (Bil tab, the extra-charge card): charges at once at full power, whatever the price,
   until the car reports the target SoC in the field (empty: the extra order's target, else the daily

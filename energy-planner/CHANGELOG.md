@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.51.1
+
+- **The diagnosis trace names the add-on's own stop on the THOR:** a pause with the THOR's stop
+  button (THOR control, 0.50.0) was shown as "årsag: ukendt (bil, app eller lader?)". It is now
+  "add-on'en: pause via THOR'ens stopknap". It was the add-on that stopped the 100 % charge at
+  06:00:21 on 19 December: the car cycle ran right after 06:00 on the plan from before 06:00, which
+  had no car in that hour. 0.51.0 no longer stops a charge on the previous hour's plan.
+
 ## 0.51.0
 
 - **High targets get a buffer hour:** a car target of 95 % or more (extra charge, departure, the
